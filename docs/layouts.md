@@ -382,7 +382,7 @@ The server components:
 | `@core/card` | `spacing`, `border`, `background`, `corner`; children | A bordered, rounded card of its children in a column; `corner` defaults to 14. |
 | `@core/filled_card` | `background`, `color`, `spacing`, paddings; children | A filled, rounded card of its children in a column, its text in one colour (an item's heading, a status at a glance). |
 | `@core/chevron_card` | `background`, `color`, `border`; children | A rounded card that opens something: its children on one centred row and a › at the end; `color` and `border` are left out while empty. Wrap it in `core://Tappable`. |
-| `@core/pill` | `text`, `background`, `color`, `style`, `corner` | A small tinted tag (a date, a status, a count); `corner` defaults to 8. |
+| `@core/pill` | `text`, `background`, `color`, `style`, `weight`, `corner`, `when` | A small tinted tag (a date, a status, a count); `corner` defaults to 8, `weight` is left out while empty. Given `when` (a binding such as `$item.cuisine`), it shows only while that value is set: an optional field's tag in one use, with no `core://Conditional` around it. |
 | `@core/dot` | `color`, `size`, `corner` | A small coloured dot. |
 | `@core/section_label` | `text` | A quiet section heading above a grouped card: Label text in `muted_text`, inset 4 dp. |
 | `@core/muted_note` | `text`, `style`, `count` | A quiet line of muted text inset 4 dp (Secondary by default): what an empty section says, or a hint under a heading. Given `count` (a list's `{query_key, where?}`, a `json` argument), it is the whole empty state: shown only while that list is empty. |
