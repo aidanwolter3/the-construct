@@ -970,6 +970,7 @@ fn list_layouts(pod: &Pod, conn: &Connection, _: &Value) -> Result<Value, Value>
         .filter(|a| !a.dev || pod.show_dev_apps())
         .map(|a| (a.id, a.title))
         .collect();
+    let objects = ConnObjects::new(conn);
     // Core layout name -> the pod's layouts that use it.
     let mut used_by: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for (n, h) in &names {
@@ -985,6 +986,14 @@ fn list_layouts(pod: &Pod, conn: &Connection, _: &Value) -> Result<Value, Value>
             "reached": super::trace::reached(&reach, n),
             "bytes": cstore::name_bytes(conn, n).map_err(store_err)?,
         });
+        // Its size as written and as clients get it (decision
+        // `layout-size-accounting`).
+        if let Some(e) = &el {
+            row["chars"] = json!(crate::layout_size::chars(&e["node"]));
+        }
+        if let Ok(m) = construct_elements::materialize(&objects, h) {
+            row["expanded_chars"] = json!(crate::layout_size::chars(&m.node));
+        }
         let uses = el
             .as_ref()
             .map(|e| super::trace::names_used(e))
@@ -1045,7 +1054,12 @@ fn list_layouts(pod: &Pod, conn: &Connection, _: &Value) -> Result<Value, Value>
                  @core/<component>, @me/<component>). reached is how the user gets to each from \
                  home (the shortest path, each step's field, presentation and label); change what \
                  the user sees there. copy_of names the core layout a layout looks copied from: it \
-                 doesn't follow that core layout, so a change to the core layout doesn't reach it.",
+                 doesn't follow that core layout, so a change to the core layout doesn't reach it. \
+                 chars and expanded_chars are a layout's size as written and as clients get it: \
+                 read a large one with get_layout {outline: true}, then {pointer} for the subtree \
+                 you change.",
+        "budget": { "layout_chars": crate::layout_size::LAYOUT_BUDGET_CHARS,
+                    "node_chars": crate::layout_size::NODE_BUDGET_CHARS },
     }))
 }
 
@@ -1090,11 +1104,67 @@ fn get_layout(pod: &Pod, conn: &Connection, args: &Value) -> Result<Value, Value
     ) {
         out["copy_of"] = json!(bp);
     }
-    if args["expanded"].as_bool() == Some(true) {
-        let objects = ConnObjects::new(conn);
-        if let Ok(m) = construct_elements::materialize(&objects, &entry.hash) {
-            out["expanded"] = m.node;
+    let expanded = args["expanded"].as_bool() == Some(true);
+    let pointer = args["pointer"].as_str();
+    let outline = args["outline"].as_bool() == Some(true);
+    if !outline && pointer.is_none() {
+        out["chars"] = json!(crate::layout_size::chars(&el["node"]));
+        if expanded {
+            let objects = ConnObjects::new(conn);
+            if let Ok(m) = construct_elements::materialize(&objects, &entry.hash) {
+                out["expanded_chars"] = json!(crate::layout_size::chars(&m.node));
+                out["expanded"] = m.node;
+            }
         }
+        return Ok(out);
+    }
+    // A partial read (decision `layout-size-accounting`): an outline of
+    // nodes with their sizes, or one subtree, of the layout as written
+    // (what a JSON Patch's paths address) or, with expanded, as clients
+    // get it.
+    let o = out.as_object_mut().expect("an object");
+    o.remove("layout");
+    o.remove("history");
+    let objects = ConnObjects::new(conn);
+    let full = construct_elements::materialize(&objects, &entry.hash)
+        .map(|m| m.node)
+        .ok();
+    out["chars"] = json!(crate::layout_size::chars(&el["node"]));
+    if let Some(f) = &full {
+        out["expanded_chars"] = json!(crate::layout_size::chars(f));
+    }
+    let tree = if expanded {
+        out["of"] = json!("expanded");
+        full.ok_or_else(|| refuse("not_found", "it can't be expanded"))?
+    } else {
+        el["node"].clone()
+    };
+    let at = pointer.unwrap_or("");
+    let node = tree.pointer(at).ok_or_else(|| {
+        refuse(
+            "pointer_not_found",
+            format!("no node at '{at}': get_layout {{outline: true}} lists the paths"),
+        )
+    })?;
+    out["pointer"] = json!(at);
+    if outline {
+        let depth = args["depth"]
+            .as_u64()
+            .map_or(crate::layout_size::OUTLINE_DEPTH, |d| d as usize);
+        let (mut nodes, capped) = crate::layout_size::outline(node, depth);
+        for n in &mut nodes {
+            n["path"] = json!(format!("{at}{}", n["path"].as_str().unwrap_or("")));
+        }
+        out["outline"] = json!(nodes);
+        if capped {
+            out["capped"] = json!(format!(
+                "only the first {} nodes: read a smaller depth, or outline one path with pointer",
+                crate::layout_size::OUTLINE_MAX_NODES
+            ));
+        }
+    } else {
+        out["chars_at_pointer"] = json!(crate::layout_size::chars(node));
+        out["node"] = node.clone();
     }
     let _ = pod;
     Ok(out)
@@ -1264,6 +1334,7 @@ fn create_layout(
         None,
     )?;
     check_layout(pod, conn, &id, &el, &home_feeds(conn))?;
+    let warnings = crate::layout_size::warnings(&id, &el["node"]);
     let note = note_arg(args, "Created");
     moved.extend(put(
         conn,
@@ -1276,8 +1347,11 @@ fn create_layout(
     )?);
     let seq = cstore::last_seq(conn, &id).map_err(store_err)?;
     Ok((
-        json!({ "ok": true, "id": id, "version": seq,
-        "detail": "Link it from home (or a layout home reaches) with {\"ref\": \"<id>\"} on a core://Layout or action.navigation.open." }),
+        with_warnings(
+            json!({ "ok": true, "id": id, "version": seq,
+            "detail": "Link it from home (or a layout home reaches) with {\"ref\": \"<id>\"} on a core://Layout or action.navigation.open." }),
+            warnings,
+        ),
         moved,
     ))
 }
@@ -1341,6 +1415,7 @@ pub fn update_layout(
     let icon = el["icon"].as_str().unwrap_or("dashboard").to_owned();
     let new = layout_element(conn, pod.catalog(), &id, &layout, &title, &icon, bind)?;
     check_layout(pod, conn, &id, &new, &home_feeds(conn))?;
+    let warnings = crate::layout_size::warnings(&id, &new["node"]);
     let note = note_arg(args, "Edited");
     moved.extend(put(
         conn,
@@ -1352,7 +1427,22 @@ pub fn update_layout(
         &note,
     )?);
     let seq = cstore::last_seq(conn, &id).map_err(store_err)?;
-    Ok((json!({ "ok": true, "id": id, "version": seq }), moved))
+    Ok((
+        with_warnings(json!({ "ok": true, "id": id, "version": seq }), warnings),
+        moved,
+    ))
+}
+
+/// `answer` with `warnings` (advice; the write is made) added to its own.
+pub(crate) fn with_warnings(mut answer: Value, warnings: Vec<String>) -> Value {
+    if warnings.is_empty() {
+        return answer;
+    }
+    match answer["warnings"].as_array_mut() {
+        Some(w) => w.extend(warnings.into_iter().map(Value::from)),
+        None => answer["warnings"] = json!(warnings),
+    }
+    answer
 }
 
 fn validate_layout(pod: &Pod, conn: &Connection, args: &Value) -> Result<Value, Value> {
@@ -1373,7 +1463,11 @@ fn validate_layout(pod: &Pod, conn: &Connection, args: &Value) -> Result<Value, 
     let expanded = construct_elements::materialize(&objects, &eid)
         .map(|m| m.node)
         .unwrap_or(Value::Null);
-    Ok(json!({ "ok": true, "layout": el["node"], "expanded": expanded }))
+    let warnings = crate::layout_size::warnings(id, &el["node"]);
+    Ok(with_warnings(
+        json!({ "ok": true, "layout": el["node"], "expanded": expanded }),
+        warnings,
+    ))
 }
 
 fn restore_version(

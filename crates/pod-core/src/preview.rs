@@ -92,6 +92,18 @@ struct Options {
 struct Preview {
     session: Session,
     options: Options,
+    /// List only the nodes inside the node of this id (a part of a big
+    /// screen, decision `layout-size-accounting`).
+    within: Option<String>,
+}
+
+/// `within` from a call's arguments: `Some(None)` clears it.
+fn within_arg(args: &Value) -> Option<Option<String>> {
+    match &args["within"] {
+        Value::String(s) if s.is_empty() => Some(None),
+        Value::String(s) => Some(Some(s.clone())),
+        _ => None,
+    }
 }
 
 type Shared = Arc<Mutex<Preview>>;
@@ -124,12 +136,14 @@ pub(crate) fn tools() -> Vec<Value> {
         "properties": { "width": { "type": "number" }, "height": { "type": "number" }, "scale": { "type": "number" } } });
     let nodes = json!({ "type": "string", "enum": ["none", "text", "full"],
         "description": "How much of the node tree to list: none, text (default: ids, types, bounds, text and a short summary of each tap) or full (each tap's whole intent)" });
+    let within = json!({ "type": "string",
+        "description": "List only the node of this id and the nodes inside it (\"\" lists them all again). Ids are paths, so a container's path (an id's prefix, e.g. root/1) lists what is inside it" });
     let full_height = json!({ "type": "boolean",
         "description": "Draw the whole scrolling content of the screen in one tall image instead of the first viewport" });
     vec![
         json!({
             "name": "render_layout_preview",
-            "description": "See a layout: it is drawn as the user's device draws it, with the user's own data (feeds, the device's list of layouts, the inbox, a screen's data path), and returned as an image with every node's id, bounds (points), text and what a tap on it does. Pass id (a saved layout, default home) or layout (a draft node, drawn with the data of data_from, default home). target_uri opens the layout's screen whose route matches it (e.g. <scheme>://<things>/<id>), loading its data; params sets $route.<name>. item binds $item (an entity URI, or an object of made-up fields) and entities / queries add entities and lists to the data, to try a row template or component. form presets form values ($form.<field>), dark draws dark mode, full_height draws the whole scrolling content, scroll_to scrolls a node into view, nodes picks how much of the node tree to list. Answers a preview_id for dispatch_virtual_interaction. Nothing is saved or sent.",
+            "description": "See a layout: it is drawn as the user's device draws it, with the user's own data (feeds, the device's list of layouts, the inbox, a screen's data path), and returned as an image with every node's id, bounds (points), text and what a tap on it does. Pass id (a saved layout, default home) or layout (a draft node, drawn with the data of data_from, default home). target_uri opens the layout's screen whose route matches it (e.g. <scheme>://<things>/<id>), loading its data; params sets $route.<name>. item binds $item (an entity URI, or an object of made-up fields) and entities / queries add entities and lists to the data, to try a row template or component. form presets form values ($form.<field>), dark draws dark mode, full_height draws the whole scrolling content, scroll_to scrolls a node into view, nodes picks how much of the node tree to list and within (a node id, or a path above ids) lists only that node and what is inside it, for a big screen. Answers a preview_id for dispatch_virtual_interaction. Nothing is saved or sent.",
             "inputSchema": { "type": "object", "properties": {
                 "id": { "type": "string", "description": "A layout id: home or a c-... id from list_layouts" },
                 "layout": { "type": "object", "description": "A draft layout or node (components are expanded) to draw instead of a saved one" },
@@ -143,13 +157,14 @@ pub(crate) fn tools() -> Vec<Value> {
                 "full_height": full_height,
                 "scroll_to": { "type": "string", "description": "A node id to scroll into view before drawing" },
                 "nodes": nodes,
+                "within": within,
                 "form": { "type": "object", "description": "{field: value} form values" },
                 "dark": { "type": "boolean" }
             }, "required": [] }
         }),
         json!({
             "name": "dispatch_virtual_interaction",
-            "description": "Act on a preview from render_layout_preview and see it again: tap a node (node_id, its text, or x/y in points), scroll (dy points, positive moves the content up), type text into a field (node_id field:<name>), or back. Taps change only what a device would change by itself (form values, chips, local entity fields, opening a layout or screen, which loads its data); what would write to the pod or reach the platform is reported in effects as not_sent. nodes and full_height change how this preview is drawn from now on.",
+            "description": "Act on a preview from render_layout_preview and see it again: tap a node (node_id, its text, or x/y in points), scroll (dy points, positive moves the content up), type text into a field (node_id field:<name>), or back. Taps change only what a device would change by itself (form values, chips, local entity fields, opening a layout or screen, which loads its data); what would write to the pod or reach the platform is reported in effects as not_sent. nodes, within and full_height change how this preview is drawn from now on.",
             "inputSchema": { "type": "object", "properties": {
                 "preview_id": { "type": "string" },
                 "action": { "type": "string", "enum": ["tap", "scroll", "type", "back"] },
@@ -158,7 +173,8 @@ pub(crate) fn tools() -> Vec<Value> {
                 "x": { "type": "number" }, "y": { "type": "number" },
                 "dy": { "type": "number" },
                 "full_height": full_height,
-                "nodes": nodes
+                "nodes": nodes,
+                "within": within
             }, "required": ["preview_id", "action"] }
         }),
     ]
@@ -500,7 +516,7 @@ pub(crate) fn draw(
     s.layouts = layouts;
     s.animate = false;
     let scene = s.scene().map_err(|e| e.to_string())?.clone();
-    let lines = nodes(&scene, NodesMode::Text)
+    let lines = nodes(&scene, NodesMode::Text, None)
         .into_iter()
         .map(|n| {
             format!(
@@ -739,14 +755,43 @@ fn tap_summary(intent: &Value) -> String {
     }
 }
 
-/// The nodes for the answer, compact: short types, whole-point bounds.
-fn nodes(scene: &Scene, mode: NodesMode) -> Vec<Value> {
+/// Whether semantic node `i` is the node `id` or inside it: ids are
+/// paths, so a container that isn't listed itself (a Column) is the
+/// prefix of the ids inside it.
+fn inside(scene: &Scene, i: usize, id: &str) -> bool {
+    let id = id.trim_end_matches('/');
+    if scene.semantics[i]
+        .id
+        .strip_prefix(id)
+        .is_some_and(|rest| rest.starts_with('/'))
+    {
+        return true;
+    }
+    let mut at = Some(i);
+    for _ in 0..=scene.semantics.len() {
+        let Some(n) = at.and_then(|j| scene.semantics.get(j)) else {
+            return false;
+        };
+        if n.id == id {
+            return true;
+        }
+        at = n.parent;
+    }
+    false
+}
+
+/// The nodes for the answer, compact: short types, whole-point bounds;
+/// with `within`, only that node and what is inside it.
+fn nodes(scene: &Scene, mode: NodesMode, within: Option<&str>) -> Vec<Value> {
     if mode == NodesMode::None {
         return Vec::new();
     }
     scene
         .semantics
         .iter()
+        .enumerate()
+        .filter(|(i, _)| within.is_none_or(|w| inside(scene, *i, w)))
+        .map(|(_, n)| n)
         .filter(|n| n.text_content.is_some() || n.interactive || n.node_type != "core://Box")
         .take(MAX_NODES)
         .map(|n| {
@@ -825,6 +870,7 @@ fn answer(id: &str, p: &mut Preview, outcome: Option<&Outcome>, load: Option<Loa
     let Preview {
         session: s,
         options,
+        within,
     } = p;
     if options.full_height {
         grow_to_content(s, options.viewport);
@@ -886,7 +932,15 @@ fn answer(id: &str, p: &mut Preview, outcome: Option<&Outcome>, load: Option<Loa
         details["timing_ms"]["device_data"] = json!(tenth(l.device_data));
     }
     if options.nodes != NodesMode::None {
-        details["nodes"] = json!(nodes(&scene, options.nodes));
+        let listed = nodes(&scene, options.nodes, within.as_deref());
+        if let Some(w) = within.as_deref() {
+            details["within"] = json!(w);
+            if listed.is_empty() {
+                details["within_missing"] =
+                    json!("no node with that id is drawn; within: \"\" lists every node");
+            }
+        }
+        details["nodes"] = json!(listed);
     }
     json!({
         "content": [
@@ -991,6 +1045,7 @@ pub(crate) async fn render_layout_preview(pod: &Pod, headers: &HeaderMap, args: 
             layouts.insert(linked, spec.workspace);
         }
     }
+    let within = within_arg(args).flatten();
     let options = Options {
         nodes: nodes_mode,
         full_height: args["full_height"].as_bool().unwrap_or(false),
@@ -1077,9 +1132,14 @@ pub(crate) async fn render_layout_preview(pod: &Pod, headers: &HeaderMap, args: 
             getrandom::fill(&mut buf).expect("OS random number generator");
             format!("p-{}", crate::util::hex(&buf))
         };
-        let shared = pod
-            .previews
-            .insert(preview_id.clone(), Preview { session, options });
+        let shared = pod.previews.insert(
+            preview_id.clone(),
+            Preview {
+                session,
+                options,
+                within,
+            },
+        );
         let mut p = shared.lock().unwrap_or_else(|p| p.into_inner());
         answer(&preview_id, &mut p, opened.as_ref(), Some(load))
     })
@@ -1139,6 +1199,9 @@ pub(crate) async fn dispatch_virtual_interaction(pod: &Pod, args: &Value) -> Val
         }
         if let Some(f) = args["full_height"].as_bool() {
             p.options.full_height = f;
+        }
+        if let Some(w) = within_arg(&args) {
+            p.within = w;
         }
         let s = &mut p.session;
         let target = if let Some(n) = args["node_id"].as_str() {

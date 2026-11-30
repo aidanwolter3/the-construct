@@ -95,6 +95,34 @@ async fn a_walk_dry_runs_its_writes_and_finds_a_missing_step() {
     assert_eq!(broken["ok"], false, "{broken}");
     assert_eq!(broken["class"], "broken", "{broken}");
     assert_eq!(broken["failing_layout"], json!(bad), "{broken}");
+    // Brief: only what failed, and the rows without their values.
+    let brief = ok(
+        &env,
+        &owner,
+        "walk_journey",
+        json!({ "script": journey(&bad), "brief": true }),
+    )
+    .await;
+    let steps = brief["steps"].as_array().unwrap();
+    assert_eq!(steps.len(), 1, "{brief}");
+    assert_ne!(steps[0]["class"], "ok", "{brief}");
+    assert!(brief["steps_ok"].as_u64().unwrap() >= 1, "{brief}");
+    let walked = ok(
+        &env,
+        &owner,
+        "walk_journey",
+        json!({ "script": journey(&good), "brief": true }),
+    )
+    .await;
+    assert_eq!(walked["steps"], json!([]), "{walked}");
+    assert!(
+        walked["writes"][0]["rows"][0].get("values").is_none(),
+        "{walked}"
+    );
+    assert!(
+        walked["writes"][0]["rows"][0]["collection"].is_string(),
+        "{walked}"
+    );
 
     // The fix: the same button, staged against that walk, walked staged,
     // then applied.

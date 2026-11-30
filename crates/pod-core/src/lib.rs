@@ -24,6 +24,7 @@ pub mod ical;
 pub mod image_proxy;
 pub mod jacks;
 pub mod journey;
+pub mod layout_size;
 pub mod layouts;
 pub mod mcp;
 pub mod mcp_servers;

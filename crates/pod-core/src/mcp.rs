@@ -615,7 +615,7 @@ fn base_tools() -> Vec<Value> {
         ),
         tool(
             "list_layouts",
-            "The user's layouts (home first, with the feeds every layout may bind; each with its element, its history's newest version, reached: how the user gets to it from home (e.g. home → (on_swipe_down, Overlay from top) → c-...), or that home doesn't reach it, and copy_of: the core layout it looks copied from, which it doesn't follow) and the core layouts layouts can use (@core/<id>, with their feeds, reached, used_by: the layouts that use them, and copies).",
+            "The user's layouts (home first, with the feeds every layout may bind; each with its element, its history's newest version, reached: how the user gets to it from home (e.g. home → (on_swipe_down, Overlay from top) → c-...), or that home doesn't reach it, copy_of: the core layout it looks copied from, which it doesn't follow, and chars and expanded_chars: its size as written and as clients get it) and the core layouts layouts can use (@core/<id>, with their feeds, reached, used_by: the layouts that use them, and copies).",
             json!({}),
             &[],
         ),
@@ -639,8 +639,11 @@ fn base_tools() -> Vec<Value> {
         ),
         tool(
             "get_layout",
-            "A layout or core layout (now, or one entry of its name's history), its element and needs, its history, reached (how the user gets to it from home, or that home doesn't reach it) and copy_of (the core layout it looks copied from, which it doesn't follow). expanded: true adds what clients get (components expanded to plumbing).",
-            json!({ "id": id, "version": { "type": "integer" }, "expanded": { "type": "boolean" } }),
+            "A layout or core layout (now, or one entry of its name's history), its element and needs, its history, reached (how the user gets to it from home, or that home doesn't reach it), copy_of (the core layout it looks copied from, which it doesn't follow) and chars (its size). expanded: true adds what clients get (components expanded to plumbing). A big layout (list_layouts gives chars) is read in parts: outline: true lists its nodes down to depth (default 3), each with path, type, name (id, tag or component), children, depth and chars; pointer (a path from the outline) answers that one node's subtree as node, or with outline its outline. Paths are what update_layout's json_patch takes (with expanded: true they address the expanded tree instead). Outline first, then read and patch only the subtree you change.",
+            json!({ "id": id, "version": { "type": "integer" }, "expanded": { "type": "boolean" },
+                    "outline": { "type": "boolean", "description": "List nodes with their sizes instead of the whole layout" },
+                    "depth": { "type": "integer", "minimum": 0, "description": "With outline: levels of nodes listed (default 3)" },
+                    "pointer": { "type": "string", "description": "A JSON pointer to one node (e.g. /slots/0/content/children/2): answer only its subtree" } }),
             &["id"],
         ),
         tool(
@@ -653,7 +656,7 @@ fn base_tools() -> Vec<Value> {
         ),
         tool(
             "validate_layout",
-            "Check a layout against home's feeds (plus feeds, when given) without saving it: what it is written as (references sealed).",
+            "Check a layout against home's feeds (plus feeds, when given) without saving it: what it is written as (references sealed). Warns (never refuses) when it is over the size budget: the heaviest subtrees by path, to extract into components.",
             json!({ "feeds": feeds, "layout": layout }),
             &["layout"],
         ),
@@ -666,7 +669,7 @@ fn base_tools() -> Vec<Value> {
         ),
         tool(
             "update_layout",
-            "Change a layout: a whole layout, or a JSON Patch (RFC 6902) against its current node (as get_layout shows it). Pass base_version (the version you read) so a concurrent edit isn't lost.",
+            "Change a layout: a whole layout, or a JSON Patch (RFC 6902) against its current node (as get_layout shows it; get_layout {outline, pointer} reads just the part you patch). Pass base_version (the version you read) so a concurrent edit isn't lost. A layout over the size budget is written and warns, naming the heaviest subtrees.",
             json!({ "id": id, "layout": layout,
                     "json_patch": { "type": "array", "items": { "type": "object" } },
                     "note": note, "base_version": { "type": "integer" }, "feeds": feeds }),
@@ -680,7 +683,7 @@ fn base_tools() -> Vec<Value> {
         ),
         tool(
             "stage_edit_group",
-            "Stage a change to the pod's own layouts and @me/ components as one edit group (decision edit-groups): the writes are made and rolled back, so nothing is live; the answer is the report (diff, additive, followers re-sealed, what a grant protects). walk_journey {group} walks the staged screens; apply_edit_group makes them live; revert_edit_group undoes it in one step. walk_id: the failing walk it fixes (a binding or target may change only inside that walk's failing node).",
+            "Stage a change to the pod's own layouts and @me/ components as one edit group (decision edit-groups): the writes are made and rolled back, so nothing is live; the answer is the report (diff, additive, followers re-sealed, what a grant protects). walk_journey {group} walks the staged screens; apply_edit_group makes them live; revert_edit_group undoes it in one step. A layout over the size budget warns, naming its heaviest subtrees. walk_id: the failing walk it fixes (a binding or target may change only inside that walk's failing node).",
             json!({ "title": { "type": "string", "description": "What it does, in a line the owner reads" },
                     "why": { "type": "string" },
                     "walk_id": { "type": "string" },
@@ -1229,6 +1232,10 @@ async fn with_advice(
             .unwrap_or_default();
     warnings.extend(reuse);
     warnings.extend(crate::hints::refetch(&answer));
+    // The write's own warnings (a layout over its size budget) come last.
+    if let Some(own) = answer["warnings"].as_array() {
+        warnings.extend(own.iter().filter_map(Value::as_str).map(str::to_owned));
+    }
     if !warnings.is_empty() {
         answer["warnings"] = json!(warnings);
     }

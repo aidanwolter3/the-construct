@@ -249,6 +249,27 @@ A pod stores layouts and components as immutable elements behind names (decision
   the data they bind.
 - **No versions on the device**: a name's history is the agent's (`get_layout`, `restore_version`).
 
+## Size: read big layouts in parts
+
+A layout is measured node by node, in characters of compact JSON (decision
+[`layout-size-accounting`](decisions/layout-size-accounting.md)). `list_layouts` gives each layout `chars` (as
+written) and `expanded_chars` (as clients get it); `get_layout` gives `chars`.
+
+- **Outline first.** `get_layout {id, outline: true, depth?}` answers, instead of the layout, every node down to
+  `depth` levels (default 3): its `path` (a JSON pointer from the layout's node), `type`, `name` (its `id`, `tag`,
+  the component it uses or the name it references), `children`, `depth` (levels below it) and `chars`.
+- **Then the subtree you change.** `get_layout {id, pointer}` answers that node's subtree as `node`
+  (`pointer` with `outline` outlines it). The paths are those `update_layout`'s `json_patch` takes, so an edit of
+  one branch of home reads and writes only that branch: `{"op": "replace", "path": "<pointer>/children/0/value_expr",
+  ...}` with `base_version`. With `expanded: true` they address the expanded tree instead (to read, not to patch).
+- **Previews and walks** answer in parts too: `render_layout_preview {within: <node id>}` (ids are paths: a container's path, above its nodes' ids, works too) lists only that node and
+  what is inside it, and `walk_journey {brief: true}` only the failing step.
+- **Budgets.** A layout over 15,000 characters as written, or with one node's subtree over 5,000, is still written,
+  but `create_layout`, `update_layout`, `validate_layout` and `stage_edit_group` answer a warning naming the
+  heaviest subtrees by path and size: extract each into a component ([Porcelain](#porcelain-components)) or a
+  layout of its own. The budgets are constants in `pod_core::layout_size` (`list_layouts` answers them as
+  `budget`).
+
 ## Features and compatibility
 
 Every piece of vocabulary above is a named feature, one file in `crates/protocol/features/`, and

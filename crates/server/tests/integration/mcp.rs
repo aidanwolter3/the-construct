@@ -11,6 +11,7 @@ mod edit_groups;
 mod grants;
 mod guide;
 mod journeys;
+mod layout_size;
 mod previews;
 mod sharing;
 mod usage;

@@ -328,7 +328,7 @@ worth it (a fresh skeptic subagent answers apply). Anything else stays proposed.
      seeded journey starts established and is retired the same way once usage has run 30 days.
    - A frequent path with no journey becomes a new journey, its script written to walk that path.
    - A drop-off, backtracks or dead taps seen 3 or more times are friction. A tap's node is its tag or its tree
-     path: resolve each against the layout as it is now (get_layout). A node that still resolves is real
+     path: resolve each against the layout as it is now (get_layout with pointer). A node that still resolves is real
      friction, whatever version the taps came from; drop only taps whose node no longer exists. Give a tag (id)
      to every tappable node you add or move, so its taps survive later edits.
    - Without usage, establish the journeys whose collections the owner wrote to in the last 14 days
@@ -341,7 +341,10 @@ worth it (a fresh skeptic subagent answers apply). Anything else stays proposed.
 5. For each need, its journey (or draft one): classify works, friction, broken, data, unverified, missing. Only
    broken, friction and missing lead to a fix. Nothing to fix: go on to step 7.
 6. For at most 3 findings, best first: draft a change to the owner's own layouts or @me/ components, using
-   existing actions; stage_edit_group with the failing walk's walk_id; walk_journey with group on the failing
+   existing actions. Read layouts in parts, never whole: get_layout {outline: true} first (paths, types, names and
+   sizes), then get_layout {pointer} for only the subtree you change, and json_patch that path. If a write warns
+   that a layout is over its size budget, leave it (extracting is the owner's call) unless the fix is that
+   extraction; stage_edit_group with the failing walk's walk_id; walk_journey with group on the failing
    journey and on every established journey; render the changed screens at phone width, light and dark; ask a
    fresh subagent (finding, before/after screenshots, diff only) apply or propose. Fixes and restyles are both
    welcome: make the journeys you walk better, not just working. Apply with apply_edit_group (trial: true in trial
