@@ -361,6 +361,11 @@ struct Entry {
     panels: Panels,
     /// Its panel hosts as last laid out ([`Laid::panel_hosts`]).
     panel_hosts: Vec<String>,
+    /// Laid out as a first screenful while it slid in
+    /// ([`crate::layout::SceneBuilder::relayout_first`], decision
+    /// `first-screenful`): the rest is laid out on the first frame after
+    /// its slide.
+    partial: bool,
 }
 
 impl Entry {
@@ -399,6 +404,7 @@ impl Entry {
             follow: false,
             panels: Panels::new(),
             panel_hosts: Vec::new(),
+            partial: false,
         }
     }
 }
@@ -2738,10 +2744,19 @@ impl Session {
             || self
                 .frame_settle
                 .is_some_and(|(at, _)| now.duration_since(at) < SETTLE)
+            // A first screenful is laid out whole on the frame after its
+            // slide, so that frame is drawn.
+            || self.stack.iter().any(|e| e.partial && e.closing.is_none())
         {
             return true;
         }
         self.sliding(now)
+    }
+
+    /// Whether entry `i` is sliding in at `now` (not out).
+    fn sliding_in(&self, i: usize, now: Instant) -> bool {
+        let e = &self.stack[i];
+        self.animate && i > 0 && e.closing.is_none() && now.duration_since(e.opened) < SLIDE
     }
 
     /// The box a sheet or panel group draws in, and the box and insets its
@@ -2840,26 +2855,32 @@ impl Session {
         // Where the inline layouts were drawn: a view's state is kept by
         // its path, which an edit of the layout embedding it can move.
         let mut embeds = prev.as_ref().map(Laid::embeds);
+        // A layout or screen about to slide in lays out what it shows
+        // first; the rest waits for the frame after its slide (decision
+        // `first-screenful`).
+        let first = self.sliding_in(i, Instant::now());
         let started = Instant::now();
         let laid = loop {
             let e = &self.stack[i];
-            let laid = self.builder.relayout(
-                &Input {
-                    root: &e.root,
-                    data: &self.data,
-                    form: &self.form,
-                    route: &e.route,
-                    layouts: &self.layouts,
-                    scroll: &e.scroll,
-                    viewport: vp,
-                    dark: self.dark,
-                    item: e.item.as_deref(),
-                    insets,
-                    focused: self.focused.as_deref(),
-                    panels: &e.panels,
-                },
-                prev.take(),
-            )?;
+            let input = Input {
+                root: &e.root,
+                data: &self.data,
+                form: &self.form,
+                route: &e.route,
+                layouts: &self.layouts,
+                scroll: &e.scroll,
+                viewport: vp,
+                dark: self.dark,
+                item: e.item.as_deref(),
+                insets,
+                focused: self.focused.as_deref(),
+                panels: &e.panels,
+            };
+            let laid = if first {
+                self.builder.relayout_first(&input, prev.take())?
+            } else {
+                self.builder.relayout(&input, prev.take())?
+            };
             self.work.laid_out = self.work.laid_out.saturating_add(1);
             let moves = embeds
                 .take()
@@ -2902,6 +2923,7 @@ impl Session {
         // narrower window) close.
         e.panels.retain(|h, _| laid.panel_hosts.contains(h));
         e.panel_hosts.clone_from(&laid.panel_hosts);
+        e.partial = laid.partial();
         e.laid = Some((laid, size));
         Ok(())
     }
@@ -2959,6 +2981,16 @@ impl Session {
         });
         if self.stack.len() != before || self.animating() {
             self.scene = None;
+        }
+        // A first screenful whose slide has ended is laid out whole now,
+        // reusing what it built (decision `first-screenful`).
+        for i in 0..self.stack.len() {
+            if self.stack[i].partial && self.stack[i].closing.is_none() && !self.sliding_in(i, now)
+            {
+                self.stack[i].partial = false;
+                self.stack[i].relay();
+                self.scene = None;
+            }
         }
         self.work.tidy += tidying.elapsed();
         // (`if let` returning the borrow here is refused by today's borrow
@@ -5249,6 +5281,7 @@ impl Session {
             follow: false,
             panels: Panels::new(),
             panel_hosts: Vec::new(),
+            partial: false,
         });
         out.push(Effect::OpenedScreen {
             screen: screen.id.clone(),
@@ -5786,6 +5819,68 @@ mod tests {
         assert!(shown.contains(&"Sage".to_owned()));
         assert_eq!(s.take_work().data_changes, 1);
         assert!(!s.animating());
+    }
+
+    #[test]
+    fn a_long_screen_slides_in_laid_out_to_what_shows_and_is_finished_after() {
+        // Decision `first-screenful`.
+        let page: UiNode = serde_json::from_value(serde_json::json!({
+            "type": "core://Scroll", "content": { "type": "core://List", "query_key": "q",
+                "item_template": { "type": "core://Box", "padding_v_dp": 12,
+                    "content": { "type": "core://Text", "style": "Body", "value_expr": "$item.name" } } }
+        }))
+        .unwrap();
+        let mut data = DataBundle::default();
+        let mut uris = Vec::new();
+        for i in 0..150 {
+            let uri = format!("x://t/{i}");
+            let mut e = protocol::EntityRecord::new();
+            e.set("name", format!("Task {i}"));
+            data.entities.insert(uri.clone(), e);
+            uris.push(uri);
+        }
+        data.queries.insert("q".into(), uris);
+        let home: UiNode = serde_json::from_value(serde_json::json!({
+            "type": "core://Text", "style": "Body", "value_expr": "Home" }))
+        .unwrap();
+        let mut s = Session::new("home", home, data, Viewport::PHONE);
+        s.animate = true;
+        s.scene().unwrap();
+
+        let mut opening = Entry::layout("tasks", page.clone(), BTreeMap::new());
+        opening.opened = Instant::now();
+        s.stack.push(opening);
+        s.scene().unwrap();
+        assert!(s.stack[1].partial);
+        let (laid, _) = s.stack[1].laid.as_ref().unwrap();
+        let shown = laid.emit(&BTreeMap::new());
+        assert!(
+            shown
+                .semantics
+                .iter()
+                .any(|n| n.text_content.as_deref() == Some("Task 0"))
+        );
+        let first = laid.reuse.built + laid.reuse.reused;
+        assert!(first < 60, "{first} rows laid out to slide in");
+        // The window keeps drawing so the frame after the slide finishes it.
+        assert!(s.animating());
+
+        // The slide ends: that frame lays out the rest, reusing the rows.
+        s.stack[1].opened = Instant::now() - SLIDE - Duration::from_millis(1);
+        s.scene().unwrap();
+        assert!(!s.stack[1].partial);
+        let (laid, _) = s.stack[1].laid.as_ref().unwrap();
+        assert_eq!((laid.reuse.reused, laid.reuse.built), (first, 150 - first));
+        assert!(!s.animating());
+
+        // Without slides (the simulator, tests) a screen is laid out whole.
+        let mut still = Session::new("home", page, s.data.clone(), Viewport::PHONE);
+        still.scene().unwrap();
+        let mut again = Entry::layout("tasks", still.stack[0].root.clone(), BTreeMap::new());
+        again.opened = Instant::now();
+        still.stack.push(again);
+        still.scene().unwrap();
+        assert!(!still.stack[1].partial);
     }
 
     #[test]

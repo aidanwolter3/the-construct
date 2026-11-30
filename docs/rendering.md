@@ -160,8 +160,12 @@ sideways toward its edge, follows the finger and closes past a quarter of its si
 500 points per second, else settles back. In a window, layouts and screens slide in and out over
 280 ms (`FastOutSlowInEasing`); a frame that lays a layout out (a screen opening lays itself out on its first
 frame) holds the slides under way for as long as that took, so they go on from where it drew them rather than
-jumping ahead (`hold_slides`). In a window, a touch resting still for 30 ms where a tap opens a layout or screen
-(`action.navigation.open`, on a row, a button or an icon button) has it opened out of sight and laid out
+jumping ahead (`hold_slides`). A layout or screen sliding in is laid out to what it shows (decision
+`first-screenful`): its lists inside scrolling views build items only until each view is filled from where it is
+scrolled to and half a view more (`SceneBuilder::relayout_first`), and on the first frame after the slide it is laid
+out whole over that, building only the items left out (`Entry::partial`; `Session::animating` stays true until
+then). In a window, a touch resting still for 30 ms where a tap opens a layout or screen (`action.navigation.open`,
+on a row, a button or an icon button) has it opened out of sight and laid out
 (`Session::prepare_at`, decision `prepare-after-a-still-touch`): the finger rests 50–100 ms before it lifts, and
 nothing moves meanwhile, so when the tap comes the slide starts with nothing left to lay out. A scroll is usually
 moving within 30 ms, so it pays for nothing. A release that isn't a tap, another touch or new data drops it; a screen

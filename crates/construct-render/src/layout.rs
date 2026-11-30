@@ -115,6 +115,14 @@ pub fn embed_prefixes(id: &str) -> Vec<(String, String)> {
 /// No panels open (an [`Input`] that draws none).
 pub static NO_PANELS: Panels = BTreeMap::new();
 
+/// [`SceneBuilder::relayout_first`] starts from one list item per this many
+/// points of the viewport's height (a short row), and more if they don't
+/// fill it.
+pub const FIRST_ITEM_POINTS: f32 = 48.0;
+/// How much of a scrolling view's height a first screenful lays out below
+/// what the view shows (decision `first-screenful`).
+const FIRST_MARGIN: f32 = 0.5;
+
 /// At most this many columns show for a panel host: the embed and its
 /// panels, the oldest moving out of sight first.
 const PANEL_COLUMNS: usize = 2;
@@ -604,6 +612,9 @@ struct B<'a> {
     /// page) is keyed by the second, so it moves with the item when the
     /// list's order changes, as when a deck's top card leaves.
     cell: Option<(String, String)>,
+    /// The semantic id of the scrolling view this is inside, if any: a
+    /// list cut short by [`Build::budget`] is noted against it.
+    scroll: Option<Arc<str>>,
 }
 
 impl<'a> B<'a> {
@@ -695,6 +706,13 @@ struct Build<'t, 'i> {
     items: HashMap<usize, String>,
     /// How deep the node being built sits ([`MAX_BUILD_DEPTH`]).
     depth: usize,
+    /// How many more list items (and group headers) inside scrolling views
+    /// this frame builds, when it is a first screenful
+    /// ([`SceneBuilder::relayout_first`]); `None`: all of them.
+    budget: Option<usize>,
+    /// The scrolling views (by semantic id) holding a list the budget cut
+    /// short.
+    cut: std::collections::BTreeSet<String>,
 }
 
 /// What a frame was built against besides its entities and queries. A
@@ -850,6 +868,40 @@ impl SceneBuilder {
     /// they are (their nodes, bindings and measured layout), so a change to
     /// one row of a long list builds and measures that row only.
     pub fn relayout(&mut self, input: &Input, prev: Option<Laid>) -> Result<Laid, RenderError> {
+        self.relayout_with(input, prev, None)
+    }
+
+    /// [`SceneBuilder::relayout`] for a screen about to slide in: the lists
+    /// in its scrolling views build only their first items, as many as
+    /// fill each view from where it is scrolled to and half a view more
+    /// (decision `first-screenful`). It starts from about one item per
+    /// [`FIRST_ITEM_POINTS`] of the viewport and doubles that, reusing what
+    /// it built, until the views are covered. What it left out is laid out
+    /// by a [`SceneBuilder::relayout`] over the frame (see
+    /// [`Laid::partial`]), which builds only the rest.
+    pub fn relayout_first(
+        &mut self,
+        input: &Input,
+        prev: Option<Laid>,
+    ) -> Result<Laid, RenderError> {
+        let mut budget = ((input.viewport.height / FIRST_ITEM_POINTS).ceil() as usize).max(8);
+        let mut prev = prev;
+        loop {
+            let laid = self.relayout_with(input, prev.take(), Some(budget))?;
+            if !laid.partial() || laid.covers(input.scroll) {
+                return Ok(laid);
+            }
+            budget = budget.saturating_mul(2);
+            prev = Some(laid);
+        }
+    }
+
+    fn relayout_with(
+        &mut self,
+        input: &Input,
+        prev: Option<Laid>,
+        budget: Option<usize>,
+    ) -> Result<Laid, RenderError> {
         if input.root.depth() > MAX_BUILD_DEPTH {
             return Err(RenderError(format!(
                 "layout nested more than {MAX_BUILD_DEPTH} deep"
@@ -890,6 +942,8 @@ impl SceneBuilder {
             reuse: Reuse::default(),
             items: HashMap::new(),
             depth: 0,
+            budget,
+            cut: Default::default(),
         };
         let ctx = Ctx {
             entities: &input.data.entities,
@@ -917,6 +971,7 @@ impl SceneBuilder {
             depth: 0,
             in_scroll: false,
             cell: None,
+            scroll: None,
         };
         let content = b.node(input.root, &state);
         if let Some(c) = content
@@ -969,6 +1024,7 @@ impl SceneBuilder {
             parts: b.parts,
             reuse: b.reuse,
             items: b.items,
+            cut: b.cut,
         };
         laid.scroll_max = laid.scroll_extents();
         laid.slides = laid
@@ -1974,6 +2030,7 @@ impl<'i> Build<'_, 'i> {
                 depth: b.depth + 1,
                 in_scroll: false,
                 cell: None,
+                scroll: None,
             };
             let mut capped = false;
             let col = match input.layouts.get(&p.layout) {
@@ -2252,6 +2309,7 @@ impl<'i> Build<'_, 'i> {
             } => {
                 let cb = B {
                     in_scroll: true,
+                    scroll: Some(b.path.as_str().into()),
                     ..b.child(0, Axis::Column)
                 };
                 let kid = self.node(content, &cb);
@@ -3214,7 +3272,15 @@ impl<'i> Build<'_, 'i> {
                     s.flex_shrink = 0.0;
                     this.restyle(node, s);
                 };
+                // A first screenful (decision `first-screenful`): a list in a
+                // scrolling view builds items while the budget lasts.
+                let budgeted = !*stack && b.scroll.is_some();
+                let mut cut_short = false;
                 for (i, uri) in uris.iter().enumerate() {
+                    if budgeted && self.budget == Some(0) {
+                        cut_short = true;
+                        break;
+                    }
                     let item = ctx.entity(uri).expect("filtered");
                     let cb = b.child(format!("i{i}"), Axis::Column);
                     let ib = B {
@@ -3237,6 +3303,9 @@ impl<'i> Build<'_, 'i> {
                                 ..ib.clone()
                             };
                             let header = self.node(&g.header, &hb);
+                            if budgeted && let Some(left) = self.budget.as_mut() {
+                                *left = left.saturating_sub(1);
+                            }
                             if auto_cols {
                                 spans.extend(header);
                             }
@@ -3245,6 +3314,9 @@ impl<'i> Build<'_, 'i> {
                         if g.headers_only {
                             continue;
                         }
+                    }
+                    if budgeted && let Some(left) = self.budget.as_mut() {
+                        *left = left.saturating_sub(1);
                     }
                     let Some(mut cell) = self.list_item(item_template, &ib, uri) else {
                         continue;
@@ -3281,9 +3353,13 @@ impl<'i> Build<'_, 'i> {
                     }
                     place(self, cell, &mut row_cells, &mut kids);
                 }
+                if cut_short && let Some(view) = &b.scroll {
+                    self.cut.insert(view.to_string());
+                }
                 // The trailing cell (feature `list_trailing`): the next cell
-                // after the items, bound like the list, never a deck's.
-                if let Some(t) = trailing.as_deref().filter(|_| !*stack)
+                // after the items, bound like the list, never a deck's (nor
+                // a list cut short: it comes after the items left out).
+                if let Some(t) = trailing.as_deref().filter(|_| !*stack && !cut_short)
                     && let Some(cell) = self.node(t, &b.child("trailing", Axis::Column))
                 {
                     fill(self, cell);
@@ -3947,6 +4023,7 @@ impl<'i> Build<'_, 'i> {
                             ctx: lctx,
                             depth: b.depth + 1,
                             in_scroll: b.in_scroll && height_dp.is_none(),
+                            scroll: b.scroll.clone().filter(|_| height_dp.is_none()),
                             ..b.child(format!("layout:{id}"), Axis::Column)
                         };
                         let k = self.node(l, &lb);
@@ -5328,6 +5405,9 @@ pub struct Laid {
     pub reuse: Reuse,
     /// Each list item's element and its entity (scroll anchors).
     items: HashMap<usize, String>,
+    /// The scrolling views (by semantic id) whose lists were cut short by
+    /// [`SceneBuilder::relayout_first`].
+    cut: std::collections::BTreeSet<String>,
 }
 
 // SAFETY: taffy's `CompactLength` holds a raw pointer only for CSS `calc()`
@@ -5338,6 +5418,32 @@ pub struct Laid {
 unsafe impl Send for Laid {}
 
 impl Laid {
+    /// Whether this is a first screenful ([`SceneBuilder::relayout_first`])
+    /// that left list items out: a [`SceneBuilder::relayout`] over it lays
+    /// out the rest.
+    pub fn partial(&self) -> bool {
+        !self.cut.is_empty()
+    }
+
+    /// Whether each scrolling view holding a list cut short has content
+    /// down to half a view below what it shows at these offsets.
+    fn covers(&self, scroll: &BTreeMap<String, f32>) -> bool {
+        self.cut.iter().all(|id| {
+            let Some(view) = self
+                .elems
+                .iter()
+                .find(|e| e.scrolls && e.sem.as_ref().is_some_and(|s| &s.id == id))
+            else {
+                return false;
+            };
+            let Ok(l) = self.tree.layout(view.node) else {
+                return false;
+            };
+            let top = scroll.get(id).copied().unwrap_or(0.0).max(0.0);
+            self.content_height(view) >= top + l.size.height * (1.0 + FIRST_MARGIN)
+        })
+    }
+
     /// Where each inline layout is drawn in this frame: by its chain of
     /// embedded layouts (`layout:a/layout:b`), the paths of the embeds
     /// (`root/…/layout:a/…/layout:b`) whose content carries a semantic id.
@@ -6269,6 +6375,130 @@ mod tests {
             let r = rect(d);
             assert_eq!((r[2], r[3]), (300.0, 200.0));
             assert!((r[1] + r[3] / 2.0 - 220.0).abs() < 1e-3, "{r:?}");
+        }
+    }
+
+    /// A scrolling page: a heading and a list of `n` rows (decision
+    /// `first-screenful`), and the data it lists.
+    fn long_list(n: usize, in_scroll: bool) -> (UiNode, DataBundle) {
+        let list = json!({ "type": "core://List", "query_key": "q",
+            "item_template": { "type": "core://Box", "padding_h_dp": 16, "padding_v_dp": 12,
+                "content": { "type": "core://Text", "style": "Body", "value_expr": "$item.name" } },
+            "trailing": { "type": "core://Text", "style": "Body", "value_expr": "The end" } });
+        let column = json!({ "type": "core://Column", "children": [
+            { "type": "core://Text", "style": "Title", "value_expr": "Tasks" }, list ] });
+        let spec = if in_scroll {
+            json!({ "type": "core://Scroll", "content": column })
+        } else {
+            column
+        };
+        let mut data = DataBundle::default();
+        let mut uris = Vec::new();
+        for i in 0..n {
+            let uri = format!("x://t/{i}");
+            let mut e = EntityRecord::new();
+            e.set("name", format!("Task {i}"));
+            data.entities.insert(uri.clone(), e);
+            uris.push(uri);
+        }
+        data.queries.insert("q".into(), uris);
+        (serde_json::from_value(spec).unwrap(), data)
+    }
+
+    fn input<'a>(
+        root: &'a UiNode,
+        data: &'a DataBundle,
+        scroll: &'a BTreeMap<String, f32>,
+        empty: &'a BTreeMap<String, String>,
+        layouts: &'a BTreeMap<String, UiNode>,
+    ) -> Input<'a> {
+        Input {
+            root,
+            data,
+            form: empty,
+            route: empty,
+            layouts,
+            scroll,
+            viewport: Viewport::PHONE,
+            dark: false,
+            item: None,
+            insets: [0.0; 4],
+            focused: None,
+            panels: &NO_PANELS,
+        }
+    }
+
+    #[test]
+    fn a_first_screenful_lays_out_what_shows_and_the_next_layout_the_rest() {
+        let (root, data) = long_list(120, true);
+        let (empty, layouts, top) = (BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
+        let at_top = input(&root, &data, &top, &empty, &layouts);
+        let mut sb = SceneBuilder::new();
+        let first = sb.relayout_first(&at_top, None).unwrap();
+        assert!(first.partial());
+        // Each pass builds only rows the one before didn't.
+        let built = first.reuse.built + first.reuse.reused;
+        assert!(built < 60, "{:?}", first.reuse);
+        // It fills the view and half a view more.
+        let view = Viewport::PHONE.height;
+        assert!(first.scroll_max["root"] >= view * FIRST_MARGIN);
+        // What shows is drawn whole: the rows on screen, not the end.
+        let shown = first.emit(&top);
+        assert!(
+            shown
+                .semantics
+                .iter()
+                .any(|n| n.text_content.as_deref() == Some("Task 0"))
+        );
+        assert!(
+            !shown
+                .semantics
+                .iter()
+                .any(|n| n.text_content.as_deref() == Some("The end"))
+        );
+
+        // The layout after it builds only the rows it left out.
+        let whole = sb.relayout(&at_top, Some(first)).unwrap();
+        assert!(!whole.partial());
+        assert_eq!(whole.reuse.reused, built);
+        assert_eq!(whole.reuse.built, 120 - built);
+        let fresh = SceneBuilder::new().layout(&at_top).unwrap();
+        assert_eq!(whole.scroll_max, fresh.scroll_max);
+        let end: BTreeMap<String, f32> = [("root".to_owned(), fresh.scroll_max["root"])].into();
+        assert_eq!(whole.emit(&end).semantics, fresh.emit(&end).semantics);
+    }
+
+    #[test]
+    fn a_first_screenful_covers_a_view_scrolled_down_and_leaves_short_lists_whole() {
+        let (root, data) = long_list(120, true);
+        let (empty, layouts) = (BTreeMap::new(), BTreeMap::new());
+        let down: BTreeMap<String, f32> = [("root".to_owned(), 2000.0)].into();
+        let mut sb = SceneBuilder::new();
+        let laid = sb
+            .relayout_first(&input(&root, &data, &down, &empty, &layouts), None)
+            .unwrap();
+        let shown = laid.emit(&down);
+        let rows = shown
+            .semantics
+            .iter()
+            .filter(|n| {
+                n.text_content
+                    .as_deref()
+                    .is_some_and(|t| t.starts_with("Task "))
+            })
+            .count();
+        assert!(rows > 10, "{rows} rows at 2000 points down");
+
+        // A list that fits is laid out whole, and one outside a scrolling
+        // view isn't cut.
+        let top = BTreeMap::new();
+        for (n, scrolls) in [(5, true), (120, false)] {
+            let (root, data) = long_list(n, scrolls);
+            let laid = SceneBuilder::new()
+                .relayout_first(&input(&root, &data, &top, &empty, &layouts), None)
+                .unwrap();
+            assert!(!laid.partial(), "{n} rows, scrolling: {scrolls}");
+            assert_eq!(laid.reuse.built, n);
         }
     }
 }
