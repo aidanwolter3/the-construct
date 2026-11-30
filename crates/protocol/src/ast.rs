@@ -909,10 +909,8 @@ impl UiNode {
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .to_owned(),
-            known => serde_json::to_value(known)
-                .ok()
-                .and_then(|v| v.get("type").and_then(Value::as_str).map(str::to_owned))
-                .unwrap_or_default(),
+            // The tag alone: its children aren't serialized.
+            known => crate::type_tag::tag(known).unwrap_or_default(),
         }
     }
 

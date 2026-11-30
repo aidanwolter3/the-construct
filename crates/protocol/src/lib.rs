@@ -15,6 +15,7 @@ pub mod intent;
 pub mod notify;
 pub mod public_rows;
 pub mod scatter;
+pub mod type_tag;
 pub mod usage;
 
 pub use ast::{
