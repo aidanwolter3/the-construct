@@ -39,6 +39,13 @@ frame after its slide.**
   `partial`, so the window draws that frame. It is the same frame that applies changes held during the slide
   (decision `hold-changes-during-transitions`); nothing moves on it.
 
+Found on the way: naming a node's type (`UiNode::type_tag`, read for every node with a semantic id, such as a
+`core://Scroll` or a `core://List`) serialized the node's whole subtree to JSON to read its `"type"`. That cost a
+copy of the page per outer node on every layout, and on a deep page it ran out of stack inside the layout's stack
+guard (the simulator's desktop panels scenario did once this change made a layout frame slightly larger). It now
+reads the tag alone (`protocol::type_tag`): serde writes an internally tagged enum's tag first, and the serializer
+stops there.
+
 Measured on a desktop core (release, cold text): 70 rows 16–17 ms whole, about 4.5 ms first screenful (18 rows),
 then 10–13 ms for the rest after the slide; 150 rows 30 ms whole, about 3 ms first, 23 ms after.
 
