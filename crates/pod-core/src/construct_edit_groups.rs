@@ -948,6 +948,7 @@ pub fn stage(
         let mut names_now = Map::new();
         let mut objects = Map::new();
         let mut afters: BTreeMap<String, Value> = BTreeMap::new();
+        let mut warnings: Vec<String> = Vec::new();
         let moved_names: BTreeSet<String> = moved.iter().map(|(n, _)| n.clone()).collect();
         for n in &moved_names {
             if let Some(h) = cstore::name(conn, n).map_err(store_err)? {
@@ -960,13 +961,21 @@ pub fn stage(
             let h = cstore::name(conn, &e.name)
                 .map_err(store_err)?
                 .unwrap_or_default();
+            // A layout over its size budget warns (decision
+            // `layout-size-accounting`); it is staged all the same.
+            if e.kind == Kind::Layout && !h.is_empty() {
+                warnings.extend(crate::layout_size::warnings(
+                    &e.name,
+                    &element(conn, &h)?["node"],
+                ));
+            }
             afters.insert(e.name.clone(), expanded(conn, &h));
         }
-        Ok((moved_names, names_now, objects, afters))
+        Ok((moved_names, names_now, objects, afters, warnings))
     })();
     conn.execute_batch("ROLLBACK TO edit_group_stage; RELEASE edit_group_stage")
         .map_err(store_err)?;
-    let (moved_names, staged_names, staged_objects, afters) = staged?;
+    let (moved_names, staged_names, staged_objects, afters, warnings) = staged?;
 
     // The report: the additive check per authored layout, what re-seals,
     // and what the grant protects.
@@ -1061,8 +1070,11 @@ pub fn stage(
         }
     }
     Ok((
-        json!({ "ok": true, "id": id, "state": "proposed", "report": report,
-                "note": "Nothing is live yet: walk_journey {group} walks the staged screens; apply_edit_group makes them live." }),
+        write::with_warnings(
+            json!({ "ok": true, "id": id, "state": "proposed", "report": report,
+                    "note": "Nothing is live yet: walk_journey {group} walks the staged screens; apply_edit_group makes them live." }),
+            warnings,
+        ),
         Vec::new(),
     ))
 }

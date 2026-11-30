@@ -117,7 +117,9 @@ plus the Collections tools below. `render_layout_preview` and `dispatch_virtual_
 user's data (feeds, device data such as `local:notifications`, screens' data paths) and answer an image with every
 node's bounds, then tap, scroll or type into it (nothing is written; `target_uri` opens a screen directly, `item`
 and `entities` try a row with made-up data, `full_height` draws a long screen whole:
-[rendering.md](rendering.md#agent-previews-mcp)). `get_layout` takes `expanded: true`. Layouts are named `id` (`app` is still accepted).
+[rendering.md](rendering.md#agent-previews-mcp)). `get_layout` takes `expanded: true`, and reads a big layout in parts: `outline: true` (its nodes with their
+sizes) and `pointer` (one subtree, at a path `json_patch` takes); layout writes warn past a size budget
+([layouts.md](layouts.md#size-read-big-layouts-in-parts)). Layouts are named `id` (`app` is still accepted).
 After a change to the tools, the Claude connector needs "Refresh tools list" in its settings.
 
 **Journeys, edit groups and usage** (the Anticipate job's pieces, [anticipate.md](anticipate.md)):

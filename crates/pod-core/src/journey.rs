@@ -51,16 +51,42 @@ const KEEP_SECS: i64 = 30 * 86_400;
 pub(crate) fn tools() -> Vec<Value> {
     vec![json!({
         "name": "walk_journey",
-        "description": "Replay a journey through the owner's real screens, as their phone would, and say step by step whether it works (decision journeys-and-dry-runs). script: the simulator's commands separated by ; or newlines (docs/simulator.md): open-layout <id> [push|sheet|panel], click <target>, type <field> <text>, back, scroll-to <target>, assert-text <text>, assert-no-text <text>, expect-write <collection> {\"field\": value}. A target is text, tag:<node id>, or <target> in tag:<parent id> (text inside a node, for lists that change). It starts on home (or start). Taps that write are dry runs: the pod runs the write and rolls it back, and the rows it would write join the walk (later steps see them; expect-write checks them); a write no source can dry-run is unverified. group: walk a staged edit group's screens instead of the live ones. Each step's class: ok, broken (the screens fail), data (live data didn't match: the screens may be fine), unverified. The walk is stored: pass its walk_id to stage_edit_group. Nothing is written.",
+        "description": "Replay a journey through the owner's real screens, as their phone would, and say step by step whether it works (decision journeys-and-dry-runs). script: the simulator's commands separated by ; or newlines (docs/simulator.md): open-layout <id> [push|sheet|panel], click <target>, type <field> <text>, back, scroll-to <target>, assert-text <text>, assert-no-text <text>, expect-write <collection> {\"field\": value}. A target is text, tag:<node id>, or <target> in tag:<parent id> (text inside a node, for lists that change). It starts on home (or start). Taps that write are dry runs: the pod runs the write and rolls it back, and the rows it would write join the walk (later steps see them; expect-write checks them); a write no source can dry-run is unverified. group: walk a staged edit group's screens instead of the live ones. Each step's class: ok, broken (the screens fail), data (live data didn't match: the screens may be fine), unverified. The walk is stored: pass its walk_id to stage_edit_group. brief: true answers only what failed, for walking many journeys. Nothing is written.",
         "inputSchema": { "type": "object", "properties": {
             "script": { "type": "string" },
             "start": { "type": "string", "description": "The layout to start on (default home)" },
             "group": { "type": "string", "description": "A staged edit group's id: walk its screens" },
             "journey": { "type": "string", "description": "The journey's name, kept with the walk" },
             "shots": { "type": "boolean", "description": "Answer a screenshot of the last screen (and of the failing one)" },
+            "brief": { "type": "boolean", "description": "Answer only the failing step (and a count of those that passed) and each write's rows without their values; the stored walk keeps every step" },
             "viewport": { "type": "object" }
         }, "required": ["script"] }
     })]
+}
+
+/// `out` with only its failing step (and a count of the steps that passed)
+/// and each write's rows as their collection and id.
+fn brief(out: &mut Value) {
+    let steps = out["steps"].as_array().cloned().unwrap_or_default();
+    let passed = steps.iter().filter(|s| s["class"] == "ok").count();
+    out["steps"] = json!(
+        steps
+            .into_iter()
+            .filter(|s| s["class"] != "ok")
+            .collect::<Vec<_>>()
+    );
+    out["steps_ok"] = json!(passed);
+    if let Some(ws) = out["writes"].as_array_mut() {
+        for w in ws {
+            if let Some(rows) = w["rows"].as_array_mut() {
+                for r in rows {
+                    if let Some(o) = r.as_object_mut() {
+                        o.remove("values");
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// Create the table if it isn't there.
@@ -583,7 +609,7 @@ pub(crate) async fn walk(pod: &Pod, headers: &HeaderMap, args: &Value) -> Value 
         })
     })
     .await;
-    let out = json!({
+    let mut out = json!({
         "walk_id": id,
         "ok": ok,
         "class": class,
@@ -593,6 +619,11 @@ pub(crate) async fn walk(pod: &Pod, headers: &HeaderMap, args: &Value) -> Value 
         "steps": steps,
         "writes": writes,
     });
+    // A brief answer (decision `layout-size-accounting`): what failed, not
+    // every step and row.
+    if args["brief"] == true {
+        brief(&mut out);
+    }
     let mut content =
         vec![json!({ "type": "text", "text": serde_json::to_string(&out).unwrap_or_default() })];
     if let Some(webp) = shot {
