@@ -121,7 +121,7 @@
   },
   "muted_text": {
     "category": "primitive",
-    "use_when": "Any quiet text: a row's second line, a date, a caption. Use it instead of a Box that only sets the muted colour."
+    "use_when": "Any quiet text: a row's second line, a date, a caption, a count of a list's rows (count). Use it instead of a Box that only sets the muted colour."
   },
   "page_header": {
     "category": "scaffold",

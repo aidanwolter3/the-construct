@@ -404,7 +404,9 @@ fn patterns(pod: &Pod, writing: Option<&str>, deadline: Instant) -> Vec<Pattern>
                 let Some(n) = p["name"].as_str() else {
                     continue;
                 };
-                if !full && p.get("default").is_some() {
+                // Drawn with only what it requires: an optional parameter
+                // with no default (a count) is left out too.
+                if !full && p["required"] != json!(true) {
                     continue;
                 }
                 let v = match p["type"].as_str().unwrap_or("text") {
