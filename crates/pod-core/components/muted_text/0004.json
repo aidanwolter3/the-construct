@@ -1,0 +1,180 @@
+{
+  "note": "An optional date: Short or Relative draws the dates the text binds for the viewer (a row's trailing 'Nov 5' or 'yesterday'), instead of a plain Box and Text with a format",
+  "component": {
+    "doc": "A text in the muted colour, with no padding of its own: a row's second line or trailing detail (a date, a count, a status), a caption beside a heading, a sentence in a card. Secondary text by default; max_lines cuts it short. Given when (a binding such as $item.notes), the text shows only while that value is set, so an optional field's line is one use. Given count (a list's query, {query_key, where?, zero_text?}), $count in the text is how many rows the list has ('3 ticked', 'For you · 2 new'), and zero_text, when given, is the whole line while it has none. Given date (Short or Relative), the dates (YYYY-MM-DD) the text binds are drawn for the viewer, as a core://Text's format: a row's trailing date ('Nov 5', 'yesterday'). For a muted line inset 4 dp to line up with a card's edge (an empty state, a hint under a heading) use core:muted_note.",
+    "params": [
+      {
+        "name": "text",
+        "type": "text",
+        "doc": "The text (bindings allowed, such as $item.updated_text).",
+        "required": true
+      },
+      {
+        "name": "style",
+        "type": "text",
+        "doc": "A core://Text style (Caption for a smaller detail, Label for a quiet heading).",
+        "default": "Secondary"
+      },
+      {
+        "name": "max_lines",
+        "type": "number",
+        "doc": "The most lines it takes; 0 for no limit.",
+        "default": 0
+      },
+      {
+        "name": "when",
+        "type": "binding",
+        "doc": "A binding (such as $item.notes, often the field the text shows): the text shows only while it is set, as a core://Conditional's value. Left out, the text always shows.",
+        "default": ""
+      },
+      {
+        "name": "count",
+        "type": "json",
+        "doc": "A list's count query, {query_key, where?, zero_text?}, as a core://Text's count: $count in the text is its number of rows, and zero_text replaces the line while it is 0. Left out, $count isn't filled."
+      },
+      {
+        "name": "date",
+        "type": "text",
+        "doc": "Short or Relative: draw the dates the text binds as a core://Text format {date} does ('Nov 5'; 'today', '3 days ago'). Left out, the text is drawn as written.",
+        "default": ""
+      }
+    ],
+    "template": {
+      "type": "core://IfArg",
+      "arg": "when",
+      "then": {
+        "type": "core://Conditional",
+        "value": "$arg.when",
+        "content": {
+          "type": "core://Box",
+          "content_color": "${local://theme#muted_text}",
+          "content": {
+            "type": "core://Text",
+            "value_expr": "$arg.text",
+            "style": "$arg.style",
+            "max_lines": {
+              "type": "core://IfArg",
+              "arg": "max_lines",
+              "then": "$arg.max_lines"
+            },
+            "count": {
+              "type": "core://IfArg",
+              "arg": "count",
+              "then": "$arg.count"
+            },
+            "format": {
+              "type": "core://IfArg",
+              "arg": "date",
+              "then": {
+                "date": "$arg.date"
+              }
+            }
+          }
+        }
+      },
+      "else": {
+        "type": "core://Box",
+        "content_color": "${local://theme#muted_text}",
+        "content": {
+          "type": "core://Text",
+          "value_expr": "$arg.text",
+          "style": "$arg.style",
+          "max_lines": {
+            "type": "core://IfArg",
+            "arg": "max_lines",
+            "then": "$arg.max_lines"
+          },
+          "count": {
+            "type": "core://IfArg",
+            "arg": "count",
+            "then": "$arg.count"
+          },
+          "format": {
+            "type": "core://IfArg",
+            "arg": "date",
+            "then": {
+              "date": "$arg.date"
+            }
+          }
+        }
+      }
+    },
+    "examples": [
+      {
+        "args": {
+          "text": "Updated 2 hours ago · 3 replies"
+        },
+        "note": "the details under an item's title on its screen"
+      },
+      {
+        "args": {
+          "text": "last 14 days",
+          "style": "Caption"
+        },
+        "note": "a small caption at the end of a card's heading row"
+      },
+      {
+        "args": {
+          "text": "$item.notes",
+          "max_lines": 2,
+          "when": "$item.notes"
+        },
+        "note": "a row's notes, cut at two lines and left out while the row has none"
+      },
+      {
+        "args": {
+          "text": "At $item.venue",
+          "when": "$item.venue"
+        },
+        "note": "where an event is, shown only while the event names a venue"
+      },
+      {
+        "args": {
+          "text": "$count ticked",
+          "count": {
+            "query_key": "collection:todos",
+            "where": [
+              {
+                "field": "done",
+                "equals": "true"
+              }
+            ],
+            "zero_text": "Tick what you've done"
+          }
+        },
+        "note": "a footer's status: how many rows are ticked, or a hint while none is"
+      },
+      {
+        "args": {
+          "text": "Unread · $count new",
+          "style": "Caption",
+          "count": {
+            "query_key": "collection:messages",
+            "where": [
+              {
+                "field": "read",
+                "equals": "false"
+              }
+            ]
+          }
+        },
+        "note": "a small count under a filter chip"
+      },
+      {
+        "args": {
+          "text": "$item.date",
+          "date": "Short"
+        },
+        "note": "the date at the end of a log entry's title line ('Nov 5')"
+      },
+      {
+        "args": {
+          "text": "$item.cooked_on",
+          "style": "Caption",
+          "date": "Relative"
+        },
+        "note": "when a history row happened, small and relative ('yesterday', '3 days ago')"
+      }
+    ]
+  }
+}
