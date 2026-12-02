@@ -526,6 +526,12 @@ two. `dispatch_virtual_interaction`
 (`preview_id`, `action` tap / scroll / type / back, with `node_id`, `text` or `x`/`y`, `dy`) changes that preview's
 device state and answers the same, with the interaction's effects.
 
+The three drawing tools take turns: the server draws as many at once as it has CPUs (one on staging's
+`shared-cpu-1x`), across all its pods, since more only slow each other down, and `queue` counts the wait. Each
+answers within 60 s, its wait included, or answers `busy` ("try again in a minute") rather than hang until the
+caller gives up; a drawing given up stops at its next read or step, so its thread frees the turn
+(`preview::DRAWING_DEADLINE`, `on_render_thread`).
+
 A preview behaves as a device with the user's data, minus anything that writes (decision
 `previews-read-like-a-device`). Its session has a read-only `Loader` that asks the pod's own router as the owner:
 
