@@ -662,6 +662,44 @@ impl Source for CollectionsAdapter {
             .unwrap_or_default()
     }
 
+    /// A row's fields whose last writer (`db::row_writers`) isn't the owner
+    /// or in `keep`, with their aliases and texts; a filler's `detail` (what
+    /// a fill met on its pages); nothing of an alert. Anything else (a row's
+    /// image results) is others' whole.
+    fn others_fields(
+        &self,
+        conn: &rusqlite::Connection,
+        uri: &str,
+        keep: &std::collections::BTreeSet<String>,
+    ) -> Option<Vec<String>> {
+        let rest = uri.strip_prefix("collections://")?;
+        let (collection, rest) = rest.split_once('/')?;
+        match rest.split_once('/') {
+            Some(("fillers", _)) => return Some(vec!["detail".into()]),
+            Some(("alerts", _)) => return Some(Vec::new()),
+            Some(_) => return None,
+            None => {}
+        }
+        let (_, def) = db::latest_def(conn, collection).ok()??;
+        let writers = db::row_writers(conn, collection, rest).ok()?;
+        let mut out = Vec::new();
+        for (field_id, writer) in writers {
+            if keep.contains(&writer) {
+                continue;
+            }
+            let Some(f) = def.by_id(&field_id) else {
+                continue;
+            };
+            for n in std::iter::once(&f.name).chain(&f.aliases) {
+                out.push(n.clone());
+                if f.kind == model::Kind::Quantity {
+                    out.push(format!("{n}_text"));
+                }
+            }
+        }
+        Some(out)
+    }
+
     fn mcp_tools(&self) -> Vec<Value> {
         mcp::tools()
     }

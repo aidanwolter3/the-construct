@@ -27,7 +27,7 @@ use construct_render::scene::Tap;
 use construct_render::{Scene, Viewport};
 use protocol::{ActionIntent, DataBundle, EntityRecord, UiNode, WorkspaceSpec};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tower::ServiceExt;
@@ -95,6 +95,9 @@ struct Preview {
     /// List only the nodes inside the node of this id (a part of a big
     /// screen, decision `layout-size-accounting`).
     within: Option<String>,
+    /// What it withholds ([`drawn_strip`]): a call that strips only drives
+    /// a preview drawn the same way.
+    strip: Option<BTreeSet<String>>,
 }
 
 /// `within` from a call's arguments: `Some(None)` clears it.
@@ -341,6 +344,19 @@ pub(crate) struct Reader {
     base: String,
     /// Layout titles by id, for device data rows.
     titles: Mutex<HashMap<String, String>>,
+    /// For a call whose grant has `strip_untrusted`, the writers whose
+    /// values it still draws ([`drawn_strip`]).
+    pub(crate) strip: Option<BTreeSet<String>>,
+}
+
+/// For an MCP call whose grant has `strip_untrusted` (decision
+/// `mcp-grants`), the writers (`keep_from`) whose values its previews and
+/// walks still draw; every other value others wrote is withheld before
+/// drawing ([`crate::grant::withhold_drawn`]). Read in the call's task.
+pub(crate) fn drawn_strip() -> Option<BTreeSet<String>> {
+    crate::grant::current()
+        .filter(|g| g.strip_untrusted)
+        .map(|g| g.keep_from)
 }
 
 impl Reader {
@@ -355,6 +371,15 @@ impl Reader {
             rt,
             base,
             titles: Mutex::default(),
+            strip: drawn_strip(),
+        }
+    }
+
+    /// `data` with what others wrote withheld, for a call that strips it
+    /// ([`Self::strip`]). Blocking.
+    pub(crate) fn withhold(&self, data: &mut DataBundle) {
+        if let Some(keep) = &self.strip {
+            crate::grant::withhold_drawn(&self.pod, data, keep);
         }
     }
 
@@ -400,6 +425,7 @@ impl Reader {
             "local://device".into(),
             record(json!({ "platform": "android", "notification_permission": "granted" })),
         );
+        self.withhold(&mut d);
         d
     }
 }
@@ -415,6 +441,7 @@ impl Loader for Reader {
             entities: spec.entities,
             queries: spec.queries,
         };
+        self.withhold(&mut data);
         let needs = serde_json::to_string(&spec.workspace).unwrap_or_default();
         let device = self.device(&needs);
         data.entities.extend(device.entities);
@@ -428,7 +455,10 @@ impl Loader for Reader {
                 "{path}: not a data path of the pod's data sources (list_data_sources lists them)"
             ));
         }
-        serde_json::from_value(self.get(path)?).map_err(|e| format!("{path}: {e}"))
+        let mut data: DataBundle =
+            serde_json::from_value(self.get(path)?).map_err(|e| format!("{path}: {e}"))?;
+        self.withhold(&mut data);
+        Ok(data)
     }
 }
 
@@ -871,6 +901,7 @@ fn answer(id: &str, p: &mut Preview, outcome: Option<&Outcome>, load: Option<Loa
         session: s,
         options,
         within,
+        ..
     } = p;
     if options.full_height {
         grow_to_content(s, options.viewport);
@@ -1072,6 +1103,9 @@ pub(crate) async fn render_layout_preview(pod: &Pod, headers: &HeaderMap, args: 
             needs.push_str(&serde_json::to_string(l).unwrap_or_default());
         }
         reader.layouts();
+        // The layouts' and feeds' data, before the device's (which the
+        // reader withholds itself) and what the caller added (its own).
+        reader.withhold(&mut data);
         let device = reader.device(&needs);
         merge(&mut data, device.entities, device.queries);
         data.entities.extend(injected.data.entities);
@@ -1087,6 +1121,7 @@ pub(crate) async fn render_layout_preview(pod: &Pod, headers: &HeaderMap, args: 
         session.set_clock(construct_render::dates::Clock { fixed: None, zone });
         session.layouts = layouts;
         session.dark = args["dark"].as_bool().unwrap_or(false);
+        let strip = reader.strip.clone();
         session.loader = Some(Box::new(reader));
         if let Some(form) = args["form"].as_object() {
             for (k, v) in form {
@@ -1138,6 +1173,7 @@ pub(crate) async fn render_layout_preview(pod: &Pod, headers: &HeaderMap, args: 
                 session,
                 options,
                 within,
+                strip,
             },
         );
         let mut p = shared.lock().unwrap_or_else(|p| p.into_inner());
@@ -1192,8 +1228,14 @@ pub(crate) async fn dispatch_virtual_interaction(pod: &Pod, args: &Value) -> Val
             "detail": "previews last for a few renders; call render_layout_preview again" }));
     };
     let args = args.clone();
+    let strip = drawn_strip();
     on_render_thread(move || {
         let mut p = shared.lock().unwrap_or_else(|p| p.into_inner());
+        if strip.is_some() && p.strip != strip {
+            // Drawn with what this call's grant withholds.
+            return error(json!({ "error": "preview_not_found", "preview_id": id,
+                "detail": "this preview wasn't drawn for this connection; call render_layout_preview" }));
+        }
         if let Some(m) = nodes_mode {
             p.options.nodes = m;
         }

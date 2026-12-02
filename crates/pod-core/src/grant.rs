@@ -23,7 +23,9 @@
 //!   number, a true or false, or a date or time ([`strip_untrusted`]), so a job
 //!   that reads the owner's data never reads what others wrote; `keep_from`
 //!   names writers whose values stay (`claude`: what the owner's own Claude
-//!   sessions and jobs wrote, such as Build's journeys).
+//!   sessions and jobs wrote, such as Build's journeys). Its previews and
+//!   journey walks are drawn from data with others' values withheld too
+//!   ([`withhold_drawn`]), since a screen's text carries no envelope.
 //!
 //! The host stores a grant with the credential and sends it beside the level
 //! as [`GRANT_HEADER`] (base64url of its JSON), which it strips from every
@@ -451,6 +453,81 @@ fn is_date_or_time(s: &str) -> bool {
     time(clock) && zone_ok
 }
 
+/// What an answer for a grant with `strip_untrusted` shows of `content`, a
+/// value others wrote: a number, a true or false, an empty value, or a date
+/// or time as itself; anything else as [`WITHHELD`].
+pub fn withheld(content: &Value) -> Value {
+    match content {
+        c @ (Value::Number(_) | Value::Bool(_) | Value::Null) => c.clone(),
+        Value::String(s) if s.is_empty() || is_date_or_time(s.trim()) => json!(s.trim()),
+        _ => json!(WITHHELD),
+    }
+}
+
+/// The device data a drawing shows whole under a grant with
+/// `strip_untrusted`: what the pod and the device make. The rest of
+/// `local://` (notifications, the inbox, accounts' sign-ins) counts as
+/// others'.
+const POD_MADE_LOCAL: &[&str] = &[
+    "local://device",
+    "local://connection",
+    "local://session",
+    "local://servers/",
+    "local://channels/",
+    "local://providers/",
+];
+
+/// Whether `s` is only an identifier (a row's id, an entity's URI), which a
+/// drawing keeps even where others chose it, so a tap still opens the row:
+/// letters, digits and `_-.:/`, no spaces, at most 200 characters.
+fn is_identifier(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 200
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b':' | b'/'))
+}
+
+/// `data`, which a preview or a journey walk draws, with every value that
+/// someone other than the owner or a writer in `keep` wrote withheld
+/// ([`withheld`]): for a call whose grant has `strip_untrusted` (decision
+/// `mcp-grants`), so neither the nodes' text nor the screenshot carries it.
+/// A source names its entities' fields others wrote
+/// ([`crate::Source::others_fields`]); every field of an entity whose source
+/// can't say (an upstream's post, a notification) counts as others', except
+/// an `id` or `uri` that is only an identifier. Blocking: it reads the store.
+pub fn withhold_drawn(pod: &crate::Pod, data: &mut protocol::DataBundle, keep: &BTreeSet<String>) {
+    let catalog = pod.catalog();
+    pod.store().with_conn(|conn| {
+        for (uri, rec) in data.entities.iter_mut() {
+            let others: Option<Vec<String>> = if uri.starts_with("local://") {
+                POD_MADE_LOCAL
+                    .iter()
+                    .any(|p| uri == p || (p.ends_with('/') && uri.starts_with(p)))
+                    .then(Vec::new)
+            } else {
+                let scheme = uri.split("://").next().unwrap_or("");
+                catalog
+                    .sources()
+                    .find(|(_, m)| m.entity_schemes.contains(&scheme))
+                    .and_then(|(id, _)| catalog.source(id))
+                    .and_then(|(a, _)| a.others_fields(conn, uri, keep))
+            };
+            for (k, v) in rec.0.iter_mut() {
+                let withhold = match &others {
+                    Some(fields) => fields.iter().any(|f| f == k),
+                    None => {
+                        !(matches!(k.as_str(), "id" | "uri")
+                            && v.as_str().is_some_and(is_identifier))
+                    }
+                };
+                if withhold {
+                    *v = withheld(v);
+                }
+            }
+        }
+    });
+}
+
 /// `v` with every value under the `untrusted` envelope withheld: a number, a
 /// true or false, an empty value, or a date or time stays (as itself, out of
 /// the envelope); anything else becomes [`WITHHELD`]. An envelope whose `from`
@@ -467,14 +544,7 @@ pub fn strip_untrusted(v: &mut Value, keep: &BTreeSet<String>) {
                 if inner["from"].as_str().is_some_and(|f| keep.contains(f)) {
                     return;
                 }
-                let kept = match inner.get("content") {
-                    Some(c @ (Value::Number(_) | Value::Bool(_) | Value::Null)) => c.clone(),
-                    Some(Value::String(s)) if s.is_empty() || is_date_or_time(s.trim()) => {
-                        json!(s.trim())
-                    }
-                    _ => json!(WITHHELD),
-                };
-                *v = kept;
+                *v = withheld(&inner["content"]);
                 return;
             }
             for x in map.values_mut() {

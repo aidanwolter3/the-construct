@@ -957,7 +957,8 @@ async fn call_tool_checked(pod: &Pod, headers: &HeaderMap, name: &str, args: Val
 /// A tool's answer with what others wrote withheld, for a grant with
 /// `strip_untrusted` (`crate::grant::strip_untrusted`): its structured content
 /// and every text part that is JSON. A text part that isn't JSON is the pod's
-/// own words (a preview's caption) and an image is a picture of a screen.
+/// own words (a preview's caption) and an image is a picture of a screen,
+/// drawn with others' values already withheld (`crate::grant::withhold_drawn`).
 fn strip_result(out: &mut Value, keep: &std::collections::BTreeSet<String>) {
     if let Some(sc) = out.get_mut("structuredContent") {
         crate::grant::strip_untrusted(sc, keep);
