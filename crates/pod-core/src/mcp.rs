@@ -1010,14 +1010,22 @@ async fn run_tool(pod: &Pod, headers: &HeaderMap, name: &str, mut args: Value) -
     }
     // Previews answer an image as well as text (crate::preview).
     match name {
+        // Drawings answer within preview::DRAWING_DEADLINE, or `busy`.
         "render_layout_preview" => {
-            return crate::preview::render_layout_preview(pod, headers, &args).await;
+            return crate::preview::within_deadline(crate::preview::render_layout_preview(
+                pod, headers, &args,
+            ))
+            .await;
         }
         "dispatch_virtual_interaction" => {
-            return crate::preview::dispatch_virtual_interaction(pod, &args).await;
+            return crate::preview::within_deadline(crate::preview::dispatch_virtual_interaction(
+                pod, &args,
+            ))
+            .await;
         }
         "walk_journey" => {
-            return crate::journey::walk(pod, headers, &args).await;
+            return crate::preview::within_deadline(crate::journey::walk(pod, headers, &args))
+                .await;
         }
         "call_log" => {
             return tool_result(crate::call_log::tool(pod, &args).await);

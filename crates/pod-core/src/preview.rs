@@ -385,6 +385,9 @@ impl Reader {
 
     /// Blocks on [`get`]: called off the async workers (`spawn_blocking`).
     fn get(&self, path: &str) -> Result<Value, String> {
+        if stopped() {
+            return Err(format!("{path}: {STOPPED_DETAIL}"));
+        }
         self.rt
             .block_on(get(&self.pod, &self.headers, path))
             .map_err(|e| {
@@ -432,6 +435,9 @@ impl Reader {
 
 impl Loader for Reader {
     fn layout(&self, id: &str) -> Result<(UiNode, DataBundle), String> {
+        if stopped() {
+            return Err(format!("layout {id}: {STOPPED_DETAIL}"));
+        }
         let spec = self
             .rt
             .block_on(fetch(&self.pod, &self.headers, id))
@@ -1189,20 +1195,98 @@ pub(crate) async fn render_layout_preview(pod: &Pod, headers: &HeaderMap, args: 
 /// overflow would end the whole server, not one preview.
 const RENDER_STACK: usize = 64 * 1024 * 1024;
 
+/// The longest a drawing tool (`render_layout_preview`,
+/// `dispatch_virtual_interaction`, `walk_journey`) may take, its wait for a
+/// turn ([`DRAWING_QUEUE`]) included. Past it the call answers `busy` rather
+/// than hang until the caller gives up (an agent's tool call times out with
+/// nothing to say why).
+pub(crate) const DRAWING_DEADLINE: Duration = Duration::from_secs(60);
+
+/// How many drawings run at once, across every pod of this server: one per
+/// CPU. A drawing is CPU work (loading, laying out, rasterizing), so on a
+/// small machine more at once only slow each other down until none finishes.
+static DRAWING_QUEUE: std::sync::LazyLock<Arc<tokio::sync::Semaphore>> =
+    std::sync::LazyLock::new(|| {
+        let cpus = std::thread::available_parallelism().map_or(1, usize::from);
+        Arc::new(tokio::sync::Semaphore::new(cpus))
+    });
+
+std::thread_local! {
+    /// Set on a drawing's thread once its caller has stopped waiting for it.
+    static STOPPED: std::cell::RefCell<Option<Arc<std::sync::atomic::AtomicBool>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Whether the drawing on this thread has been given up (its call ran past
+/// [`DRAWING_DEADLINE`]): its reads and steps stop early, so the thread ends
+/// and frees its turn.
+pub(crate) fn stopped() -> bool {
+    STOPPED.with(|s| {
+        s.borrow()
+            .as_ref()
+            .is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed))
+    })
+}
+
+/// What a drawing that ran out of time says.
+pub(crate) const STOPPED_DETAIL: &str = "stopped: the call ran out of time";
+
+/// A drawing tool's answer within [`DRAWING_DEADLINE`], or `busy`.
+pub(crate) async fn within_deadline(f: impl std::future::Future<Output = Value>) -> Value {
+    tokio::time::timeout(DRAWING_DEADLINE, f)
+        .await
+        .unwrap_or_else(|_| busy())
+}
+
+/// The answer of a drawing tool that ran out of time.
+pub(crate) fn busy() -> Value {
+    error(json!({
+        "error": "busy",
+        "detail": format!(
+            "this took longer than {} s: the server is busy drawing (other previews or walks, or catching up \
+             after a restart). Nothing was changed: try again in a minute.",
+            DRAWING_DEADLINE.as_secs()
+        ),
+    }))
+}
+
+/// Sets its flag when dropped: the caller stopped waiting.
+struct GiveUp(Arc<std::sync::atomic::AtomicBool>);
+
+impl Drop for GiveUp {
+    fn drop(&mut self) {
+        self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 /// Run `f` (blocking: it loads and draws) on a thread of its own with
-/// [`RENDER_STACK`], and wait for it without holding a runtime worker.
+/// [`RENDER_STACK`], once [`DRAWING_QUEUE`] gives it a turn, and wait for it
+/// without holding a runtime worker. If the caller stops waiting (the call's
+/// [`DRAWING_DEADLINE`] passed), [`stopped`] turns true on that thread, which
+/// keeps its turn until it ends.
 pub(crate) async fn on_render_thread<T: Send + 'static>(
     f: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, String> {
+    let turn = DRAWING_QUEUE
+        .clone()
+        .acquire_owned()
+        .await
+        .map_err(|e| e.to_string())?;
+    let flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let give_up = GiveUp(flag.clone());
     let (tx, rx) = tokio::sync::oneshot::channel();
     std::thread::Builder::new()
         .name("preview".into())
         .stack_size(RENDER_STACK)
         .spawn(move || {
+            let _turn = turn;
+            STOPPED.with(|s| *s.borrow_mut() = Some(flag));
             let _ = tx.send(f());
         })
         .map_err(|e| e.to_string())?;
-    rx.await.map_err(|_| "the drawing stopped".to_owned())
+    let out = rx.await.map_err(|_| "the drawing stopped".to_owned());
+    drop(give_up);
+    out
 }
 
 /// The routes of a page's screens.
@@ -1281,6 +1365,35 @@ pub(crate) async fn dispatch_virtual_interaction(pod: &Pod, args: &Value) -> Val
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_drawing_given_up_is_told_to_stop_and_frees_its_turn() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let gave_up = tokio::time::timeout(
+            Duration::from_millis(100),
+            on_render_thread(move || {
+                while !stopped() {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                let _ = tx.send(());
+            }),
+        )
+        .await;
+        assert!(gave_up.is_err());
+        rx.recv_timeout(Duration::from_secs(5))
+            .expect("the drawing's thread saw it was stopped");
+        let next = tokio::time::timeout(Duration::from_secs(5), on_render_thread(stopped))
+            .await
+            .expect("the next drawing got a turn");
+        assert_eq!(next, Ok(false), "a new drawing starts out not stopped");
+    }
+
+    #[test]
+    fn a_drawing_past_its_deadline_answers_busy() {
+        let b = busy();
+        assert_eq!(b["isError"], true);
+        assert_eq!(b["structuredContent"]["error"], "busy");
+    }
 
     #[test]
     fn only_layout_ids_reach_the_request_path() {

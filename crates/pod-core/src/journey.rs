@@ -164,6 +164,14 @@ impl WalkReader {
     /// Dry-run `write` through the pod's router.
     fn dry_run(&self, write: &Write) -> WriteLog {
         let path = write.path.clone();
+        if preview::stopped() {
+            return WriteLog {
+                path,
+                status: "unverified",
+                detail: preview::STOPPED_DETAIL.into(),
+                rows: Vec::new(),
+            };
+        }
         let can = self
             .pod
             .catalog()
@@ -472,6 +480,11 @@ pub(crate) async fn walk(pod: &Pod, headers: &HeaderMap, args: &Value) -> Value 
         });
         let mut last_shot = None;
         for (i, line) in lines.iter().enumerate() {
+            // The call gave up on this walk (preview::DRAWING_DEADLINE):
+            // stop, so the thread frees its turn.
+            if preview::stopped() {
+                return Err(json!({ "error": "busy", "detail": preview::STOPPED_DETAIL }));
+            }
             s.poll();
             let here = s.current().to_owned();
             let (class, message): (&str, String) = match &line.step {
