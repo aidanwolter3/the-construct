@@ -255,6 +255,24 @@ impl WalkReader {
     }
 }
 
+/// A dry run's row's values as a walk answers them: for a call whose grant
+/// has `strip_untrusted`, with what others wrote withheld, as the walk drew
+/// it ([`crate::grant::withhold_drawn`]).
+fn drawn_values(strip: &Option<(Pod, BTreeSet<String>)>, r: &Row) -> Value {
+    let (Some((pod, keep)), Some(_)) = (strip, &r.values) else {
+        return json!(r.values);
+    };
+    let mut d = rows_data(std::slice::from_ref(r));
+    crate::grant::withhold_drawn(pod, &mut d, keep);
+    let mut values = d.entities.remove(&r.uri).map(|e| e.0).unwrap_or_default();
+    for k in ["id", "uri", "deleted"] {
+        if !r.values.as_ref().is_some_and(|v| v.contains_key(k)) {
+            values.remove(k);
+        }
+    }
+    Value::Object(values)
+}
+
 /// The data a dry run's rows add to the walk: each row as its entity (at
 /// the URI its source gave it).
 fn rows_data(rows: &[Row]) -> DataBundle {
@@ -419,6 +437,8 @@ pub(crate) async fn walk(pod: &Pod, headers: &HeaderMap, args: &Value) -> Value 
     let viewport = preview::viewport(args);
     let shots = args["shots"] == true;
     let started_at = crate::util::now_secs();
+    // The writes' rows are answered as the walk drew them.
+    let strip = reader.inner.strip.clone().map(|k| (pod.clone(), k));
     let result = preview::on_render_thread(move || {
         reader.inner.layouts();
         let (root, mut data) = match reader.layout(&start) {
@@ -566,7 +586,7 @@ pub(crate) async fn walk(pod: &Pod, headers: &HeaderMap, args: &Value) -> Value 
                 st.writes
                     .iter()
                     .map(|w| json!({ "path": w.path, "status": w.status, "detail": w.detail,
-                        "rows": w.rows.iter().map(|r| json!({ "collection": r.collection, "id": r.id, "deleted": r.values.is_none(), "values": r.values })).collect::<Vec<_>>() }))
+                        "rows": w.rows.iter().map(|r| json!({ "collection": r.collection, "id": r.id, "deleted": r.values.is_none(), "values": drawn_values(&strip, r) })).collect::<Vec<_>>() }))
                     .collect()
             })
             .unwrap_or_default();

@@ -242,7 +242,8 @@ does when it finishes.
   - `reads`: the collections whose rows its tools may answer (and those it writes); with a list, `sample_data` is
     refused;
   - `strip_untrusted` (and `keep_from`, writers whose values stay): values in the `untrusted` envelope come back
-    as `withheld: written by others`, except numbers, true or false, dates and times.
+    as `withheld: written by others`, except numbers, true or false, dates and times; its previews and journey
+    walks draw what others wrote the same way (node text and screenshot).
 
   Whatever it lists, a granted call never changes a screen the pod shares (a live publication or public link) or
   writes rows a calendar feed or a self-updating public link reads, and it reaches only the web hosts the pod's

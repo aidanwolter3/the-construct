@@ -54,7 +54,19 @@ model-written fields), and a write-only limit let it read every collection.
   Considered: dropping the wrapped field (the job couldn't tell empty from withheld); stripping in each source
   (every future source would have to remember).
 - Previews and journey walks still draw screens with whatever they bind: `reads` holds the tools that answer rows,
-  not the screens a job is shaping, and a preview is the pod's own picture of the owner's screen.
+  not the screens a job is shaping, and a preview is the pod's own picture of the owner's screen. But a screen's
+  text is plain strings, with no envelope to strip, so since 2026-12-02 (security audit) a grant with
+  `strip_untrusted` has its previews (`render_layout_preview`, `dispatch_virtual_interaction`) and walks
+  (`walk_journey`, its dry-run rows included) drawn from data with what others wrote already withheld
+  (`grant::withhold_drawn`), before layout, so neither the node text nor the screenshot carries it. Each source
+  names its entities' fields others wrote (`Source::others_fields`): Collections, a row's fields whose last
+  writer (`collections_field_writers`) isn't a person or in `keep_from`, and a filler's `detail`; Dates, none.
+  Every field of any other source's entity (an upstream's posts, events, notifications, the inbox) counts as
+  others', except an `id` or `uri` that is only an identifier, so a tap still opens its row; device data the pod
+  makes (`local://device`, servers, channels, providers) stays. A stripped call can't drive a preview drawn
+  without stripping. Considered: answering such grants only structure and pass/fail, without screenshots (Build
+  then couldn't see its own cards or the owner's own rows); stripping the drawn text afterwards (what came from
+  the layout and what from others' data can't be told apart there, and the screenshot already shows it).
 
 Since then (2026-11-26, background agent security, step 3): a grant also closes the ways out that skip a job's
 sandbox, the pod's own fetches and the screens others see. Each call widens the grant, read fresh

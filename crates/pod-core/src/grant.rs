@@ -23,7 +23,9 @@
 //!   number, a true or false, or a date or time ([`strip_untrusted`]), so a job
 //!   that reads the owner's data never reads what others wrote; `keep_from`
 //!   names writers whose values stay (`claude`: what the owner's own Claude
-//!   sessions and jobs wrote, such as Build's journeys).
+//!   sessions and jobs wrote, such as Build's journeys). Its previews and
+//!   journey walks are drawn from data with others' values withheld too
+//!   ([`withhold_drawn`]), since a screen's text carries no envelope.
 //!
 //! The host stores a grant with the credential and sends it beside the level
 //! as [`GRANT_HEADER`] (base64url of its JSON), which it strips from every
@@ -514,7 +516,8 @@ pub fn withhold_drawn(pod: &crate::Pod, data: &mut protocol::DataBundle, keep: &
                 let withhold = match &others {
                     Some(fields) => fields.iter().any(|f| f == k),
                     None => {
-                        !(matches!(k.as_str(), "id" | "uri") && v.as_str().is_some_and(is_identifier))
+                        !(matches!(k.as_str(), "id" | "uri")
+                            && v.as_str().is_some_and(is_identifier))
                     }
                 };
                 if withhold {
