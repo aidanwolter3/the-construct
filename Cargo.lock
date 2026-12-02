@@ -4906,6 +4906,7 @@ version = "0.1.0"
 dependencies = [
  "pod-core",
  "protocol",
+ "rusqlite",
  "serde_json",
  "tokio",
 ]

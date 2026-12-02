@@ -84,6 +84,16 @@ impl Source for DatesAdapter {
         NAME
     }
 
+    /// The days are the pod's own: nobody else writes them.
+    fn others_fields(
+        &self,
+        _conn: &rusqlite::Connection,
+        _uri: &str,
+        _keep: &std::collections::BTreeSet<String>,
+    ) -> Option<Vec<String>> {
+        Some(Vec::new())
+    }
+
     fn core_layouts(&self) -> Vec<CoreLayoutInfo> {
         Vec::new()
     }

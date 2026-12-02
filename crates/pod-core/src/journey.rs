@@ -278,7 +278,9 @@ impl Loader for WalkReader {
         };
         // What the walk's writes would have left shows on every screen.
         let s = self.state.lock().map_err(|e| e.to_string())?;
-        let extra = rows_data(&s.overlay);
+        let mut extra = rows_data(&s.overlay);
+        drop(s);
+        self.inner.withhold(&mut extra);
         data.entities.extend(extra.entities);
         Ok((node, data))
     }
@@ -292,7 +294,9 @@ impl Loader for WalkReader {
         let ok = log.status != "refused";
         let detail = log.detail.clone();
         let refreshed = if log.status == "dry_run" {
-            vec![rows_data(&log.rows)]
+            let mut d = rows_data(&log.rows);
+            self.inner.withhold(&mut d);
+            vec![d]
         } else {
             Vec::new()
         };

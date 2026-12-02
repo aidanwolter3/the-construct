@@ -383,6 +383,21 @@ pub trait Source: Any + Send + Sync {
         None
     }
 
+    /// The fields of entity `uri` (one of this source's) that someone other
+    /// than the owner, or a writer in `keep`, wrote last, read on `conn`:
+    /// what a preview or a journey walk withholds for a grant with
+    /// `strip_untrusted` (`crate::grant::withhold_drawn`). Default `None`:
+    /// any field may be others' (an upstream's, a stranger's), so all are.
+    fn others_fields(
+        &self,
+        conn: &rusqlite::Connection,
+        uri: &str,
+        keep: &std::collections::BTreeSet<String>,
+    ) -> Option<Vec<String>> {
+        let _ = (conn, uri, keep);
+        None
+    }
+
     /// The data sets of this source an adopter could bind a shared input to
     /// (decision `sharing`), read on `conn`. Default: none.
     fn data_sets(&self, conn: &rusqlite::Connection) -> Vec<crate::construct::share::DataSet> {
