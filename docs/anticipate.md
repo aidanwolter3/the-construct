@@ -348,7 +348,7 @@ worth it (a fresh skeptic subagent answers apply). Anything else stays proposed.
    existing actions. Read layouts in parts, never whole: get_layout {outline: true} first (paths, types, names and
    sizes), then get_layout {pointer} for only the subtree you change, and json_patch that path. If a write warns
    that a layout is over its size budget, leave it (extracting is the owner's call) unless the fix is that
-   extraction; stage_edit_group with the failing walk's walk_id; walk_journey with group on the failing
+   extraction, and add no new branch over 5,000 characters inline (that is a component: propose it in words); stage_edit_group with the failing walk's walk_id; walk_journey with group on the failing
    journey and on every established journey; render the changed screens at phone width, light and dark; ask a
    fresh subagent (finding, before/after screenshots, diff only) apply or propose. Fixes and restyles are both
    welcome: make the journeys you walk better, not just working. Apply with apply_edit_group (trial: true in trial

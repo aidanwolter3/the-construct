@@ -1078,7 +1078,7 @@ exists, and warnings on every write. The aim is that the agent reuses what exist
 
 The MCP instructions (under 2,000 characters) give the procedure: see what exists (`list_layouts`,
 `find_elements`); use a core layout whole when one fits; otherwise compose components; make a component of anything
-written twice; look at the result with a preview; say what was missing with `note_gap`, which the server's operator
+written twice or any branch over 5,000 characters; look at the result with a preview; say what was missing with `note_gap`, which the server's operator
 reads. `guide {topic}` holds the detail per topic (navigation, pages, components, theme, actions, jacks, sharing,
 and one per source).
 

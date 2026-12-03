@@ -381,8 +381,8 @@ layout. Build only what the user asks for, as small as it can be.\n\nBuilding a 
 list_layouts (the pod's layouts, how home reaches each, and the core layouts that ship with the server) and \
 find_elements (layouts and components by what they are for).\n2. Use a core or adopted layout whole when one \
 fits.\n3. Otherwise compose it from components (core://Use): a scaffold, sections, rows. Write plain nodes \
-only for what no component draws.\n4. A piece that appears twice is a component: define_component before the \
-second copy.\n5. Look at it (render_layout_preview) and act on the write's warnings. If nothing fitted, say \
+only for what no component draws.\n4. A piece used twice or a branch over 5,000 characters is a component: \
+define_component.\n5. Look at it (render_layout_preview) and act on the write's warnings. If nothing fitted, say \
 what was missing with note_gap.\n\nChanging a screen: find what is drawn there first. Start at home and \
 follow its references; list_layouts and get_layout give each layout's path from home (reached) and flag a \
 copy of a core layout (copy_of). Change that element, not what it was copied from.\n\nEvery write is \
@@ -456,7 +456,9 @@ your own only to change what it draws. The vocabulary is plumbing (what the app 
 components, used with {\"type\": \"core://Use\", \"ref\": \"@core/<name>\" or \"@me/<name>\", \"args\", \
 \"children\"} and expanded by the app. find_elements finds layouts and components by what they are for; \
 list_components lists every component, list_parts the parts. Prefer a component over repeating nodes, and \
-define one (define_component, or copy_component to change a @core/ one) when a piece repeats. expand shows \
+define one (define_component, or copy_component to change a @core/ one) when a piece repeats or a branch grows \
+over 5,000 characters (a component of its own, with parameters for what varies, keeps a layout a short skeleton \
+an agent can read). expand shows \
 what any layout or component becomes. A write's warnings name the component a hand-written piece could be, \
 pieces written out several times, and row ids written into bindings.",
     },

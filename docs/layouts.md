@@ -269,6 +269,12 @@ written) and `expanded_chars` (as clients get it); `get_layout` gives `chars`.
   heaviest subtrees by path and size: extract each into a component ([Porcelain](#porcelain-components)) or a
   layout of its own. The budgets are constants in `pod_core::layout_size` (`list_layouts` answers them as
   `budget`).
+- **A big branch is a component.** Not only a piece that appears twice: a branch over the node budget (5,000
+  characters) becomes a component of its own (`define_component`, parameters for what varies, the caller's
+  children for anything only home may bind), and the layout keeps a `core://Use` in its place, so a layout stays a
+  short skeleton of named pieces. To split an existing layout without changing what it draws, stage the
+  replacement (`stage_edit_group`) and write it only when the report's diff is empty: no `added`, `replaced` or
+  `violations`, since the diff compares the expanded trees.
 
 ## Features and compatibility
 
