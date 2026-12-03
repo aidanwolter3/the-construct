@@ -1,0 +1,237 @@
+{
+  "note": "A row parameter: a card whose children sit on one centred row (a status at a glance, a goal, what is next); without it the card draws what 0004 drew",
+  "component": {
+    "doc": "A bordered, rounded card holding its children in a column (events, sites, alerts), or with row on one centred row (a status, a goal, what is next: an icon or a ring, then text). Wrap it in core://Tappable to open something. padding_h and padding_v set its paddings (14 and 12). Its corners follow the theme's scale (corner_m, set_theme) unless corner is given.",
+    "params": [
+      {
+        "name": "spacing",
+        "type": "number",
+        "doc": "Space between the children.",
+        "default": 0
+      },
+      {
+        "name": "border",
+        "type": "text",
+        "doc": "Border colour (#RRGGBB or a binding such as ${local://theme#card_border}).",
+        "default": "${local://theme#card_border}"
+      },
+      {
+        "name": "background",
+        "type": "text",
+        "doc": "Fill colour (#RRGGBB or a binding such as ${local://theme#card}).",
+        "default": "${local://theme#card}"
+      },
+      {
+        "name": "corner",
+        "type": "number",
+        "doc": "Corner radius in dp; 0 for the theme's corner_m (14 unless the pod set it).",
+        "default": 0
+      },
+      {
+        "name": "padding_h",
+        "type": "number",
+        "default": 14,
+        "doc": "Side padding in dp."
+      },
+      {
+        "name": "padding_v",
+        "type": "number",
+        "default": 12,
+        "doc": "Top and bottom padding in dp."
+      },
+      {
+        "name": "row",
+        "type": "bool",
+        "default": false,
+        "doc": "Put the children on one row, centred across it, instead of a column; spacing is then the space between them across."
+      }
+    ],
+    "children": true,
+    "template": {
+      "type": "core://Box",
+      "background": "$arg.background",
+      "border_color": "$arg.border",
+      "corner_dp": {
+        "type": "core://IfArg",
+        "arg": "corner",
+        "then": "$arg.corner",
+        "else": "$theme.corner_m"
+      },
+      "padding_h_dp": "$arg.padding_h",
+      "padding_v_dp": "$arg.padding_v",
+      "content": {
+        "type": "core://IfArg",
+        "arg": "row",
+        "then": {
+          "type": "core://Row",
+          "align": "Center",
+          "spacing_dp": "$arg.spacing",
+          "children": [
+            {
+              "type": "core://Children"
+            }
+          ]
+        },
+        "else": {
+          "type": "core://Column",
+          "spacing_dp": "$arg.spacing",
+          "children": [
+            {
+              "type": "core://Children"
+            }
+          ]
+        }
+      }
+    },
+    "examples": [
+      {
+        "args": {
+          "spacing": 6
+        },
+        "children": [
+          {
+            "type": "core://Text",
+            "value_expr": "$item.title",
+            "style": "Label"
+          },
+          {
+            "type": "core://Text",
+            "value_expr": "$item.venue",
+            "style": "Secondary"
+          }
+        ],
+        "note": "an event"
+      },
+      {
+        "args": {
+          "spacing": 4,
+          "corner": 12
+        },
+        "children": [
+          {
+            "type": "core://Text",
+            "value_expr": "$item.store",
+            "style": "Label"
+          },
+          {
+            "type": "core://Text",
+            "value_expr": "$item.why",
+            "style": "Secondary"
+          }
+        ],
+        "note": "an option to pick, with tighter corners"
+      },
+      {
+        "args": {
+          "spacing": 6,
+          "corner": 12
+        },
+        "children": [
+          {
+            "type": "core://Text",
+            "value_expr": "$item.title",
+            "style": "Label"
+          },
+          {
+            "type": "core://Text",
+            "value_expr": "$item.body",
+            "style": "Secondary"
+          }
+        ],
+        "note": "a notification"
+      },
+      {
+        "args": {
+          "spacing": 8,
+          "corner": 18,
+          "padding_h": 16,
+          "padding_v": 14
+        },
+        "children": [
+          {
+            "type": "core://Text",
+            "style": "Label",
+            "value_expr": "Roomier"
+          }
+        ],
+        "note": "larger corners and paddings"
+      },
+      {
+        "args": {
+          "row": true,
+          "spacing": 10,
+          "corner": 18,
+          "padding_h": 16,
+          "padding_v": 14
+        },
+        "children": [
+          {
+            "type": "core://Use",
+            "component": "core:dot",
+            "args": {
+              "color": "${local://theme#success}"
+            }
+          },
+          {
+            "type": "core://Column",
+            "spacing_dp": 2,
+            "children": [
+              {
+                "type": "core://Text",
+                "value_expr": "Backup service",
+                "style": "Label"
+              },
+              {
+                "type": "core://Use",
+                "component": "core:muted_text",
+                "args": {
+                  "text": "Last copy 5 minutes ago"
+                }
+              }
+            ]
+          }
+        ],
+        "note": "a status at a glance: a dot, then what it is"
+      },
+      {
+        "args": {
+          "row": true,
+          "spacing": 16,
+          "corner": 18,
+          "padding_h": 16,
+          "padding_v": 14
+        },
+        "children": [
+          {
+            "type": "core://Progress",
+            "shape": "Ring",
+            "value": "$item.pages_read",
+            "max": 30,
+            "size_dp": 60,
+            "label": "$item.pages_read/30"
+          },
+          {
+            "type": "core://Column",
+            "spacing_dp": 2,
+            "children": [
+              {
+                "type": "core://Text",
+                "value_expr": "$item.pages_read of 30 pages today",
+                "style": "Title",
+                "weight": "SemiBold"
+              },
+              {
+                "type": "core://Use",
+                "component": "core:muted_text",
+                "args": {
+                  "text": "A chapter a day keeps the book moving."
+                }
+              }
+            ]
+          }
+        ],
+        "note": "a goal: a ring beside how far along it is"
+      }
+    ]
+  }
+}
