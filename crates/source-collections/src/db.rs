@@ -287,7 +287,12 @@ pub fn writer_beyond(
         field
             .compute
             .iter()
-            .filter(|c| matches!(c, model::Compute::Expr { .. } | model::Compute::Model { .. }))
+            .filter(|c| {
+                matches!(
+                    c,
+                    model::Compute::Expr { .. } | model::Compute::Model { .. }
+                )
+            })
             .flat_map(model::Compute::sources)
             .find_map(|s| go(def, writers, &s, kept, seen))
     }

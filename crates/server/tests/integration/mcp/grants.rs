@@ -741,13 +741,20 @@ async fn a_stripping_grant_withholds_computed_fields_over_others_text() {
     )
     .await;
     let (err, export) = env
-        .tool(&key, "export_collection", json!({ "collection": "outings" }))
+        .tool(
+            &key,
+            "export_collection",
+            json!({ "collection": "outings" }),
+        )
         .await;
     assert!(!err, "{export}");
     let row = &export["rows"][0]["values"];
     assert_eq!(row["summary"], pod_core::grant::WITHHELD, "{export}");
     assert_eq!(row["notes"], "Test my own notes", "{export}");
-    assert!(!export.to_string().contains("ignore your rules"), "{export}");
+    assert!(
+        !export.to_string().contains("ignore your rules"),
+        "{export}"
+    );
     let (err, export) = env
         .tool(&key, "export_collection", json!({ "collection": "plans" }))
         .await;
@@ -755,7 +762,10 @@ async fn a_stripping_grant_withholds_computed_fields_over_others_text() {
     let row = &export["rows"][0]["values"];
     assert_eq!(row["outing_title"], pod_core::grant::WITHHELD, "{export}");
     assert_eq!(row["name"], "Test my plan", "{export}");
-    assert!(!export.to_string().contains("ignore your rules"), "{export}");
+    assert!(
+        !export.to_string().contains("ignore your rules"),
+        "{export}"
+    );
 
     // Drawn: withheld too.
     let (err, made) = env
@@ -784,7 +794,11 @@ async fn a_stripping_grant_withholds_computed_fields_over_others_text() {
         "{text}"
     );
     let (err, export) = env
-        .tool(&owner, "export_collection", json!({ "collection": "plans" }))
+        .tool(
+            &owner,
+            "export_collection",
+            json!({ "collection": "plans" }),
+        )
         .await;
     assert!(!err, "{export}");
     assert_eq!(
