@@ -564,8 +564,10 @@ so change a site with `set_filler` and its id rather than removing and adding it
   or a model's computed answer wrote last is recorded in `collections_field_writers` (`filler:<id>` or `model`); a
   person's (or Claude's) write of the field clears it. A value from other rows carries their writer too: a live
   lookup, count or rollup's recompute records `derived`, an action's `$row.…` / `$parent.…` copy records the writer
-  of the field (or ref) it read, and a guard reading a field counts a lookup, count or rollup as `derived` and an
-  expression as the first untrusted writer of the fields it reads (issue #289). The Agents source starts runs only
+  of the field (or ref) it read, and a guard reading a field counts a lookup, count, rollup or subject as `derived`
+  and an expression or a model's answer as the first untrusted writer of the fields it reads (issue #289); so do
+  `export_collection`'s untrusted envelopes and a stripping grant's previews (decision
+  [`mcp-grants`](decisions/mcp-grants.md)), since a person's write that computes a field again clears its record. The Agents source starts runs only
   from rows a person wrote (decision [`agents-cap-v3`](decisions/agents-cap-v3.md), issue #243).
 - **Alerts** notify once when a row matches: `any` / `all` / `none` phrases, a filler, days of the week, a window on a
   date field. Rows are served with `alert_matched` and `alert_names`. With `repeat: true` a row that stops matching
