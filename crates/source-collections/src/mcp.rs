@@ -2730,7 +2730,8 @@ async fn export(pod: &Pod, args: &Value) -> Result<Value, Value> {
 /// Each row value of an export that a filler or a model wrote last, in an
 /// untrusted envelope naming the writer (`filler:<id>`, `model`, `derived`;
 /// issue #439): the store records who wrote each field
-/// ([`db::note_writes`]), so a person's values stay plain.
+/// ([`db::note_writes`]), and a computed field is its sources' writer's
+/// ([`db::writer_of`]), so only a person's values stay plain.
 fn mark_written(
     out: &mut Value,
     def: &Definition,
@@ -2739,20 +2740,22 @@ fn mark_written(
     let Some(rows) = out["rows"].as_array_mut() else {
         return;
     };
+    let none = std::collections::BTreeMap::new();
     for row in rows {
-        let Some(w) = row["id"].as_str().and_then(|id| writers.get(id)) else {
-            continue;
-        };
-        let w = w.clone();
+        let w = row["id"]
+            .as_str()
+            .and_then(|id| writers.get(id))
+            .unwrap_or(&none)
+            .clone();
         let Some(values) = row["values"].as_object_mut() else {
             continue;
         };
-        for (field_id, writer) in &w {
-            let Some(f) = def.by_id(field_id) else {
+        for f in &def.fields {
+            let Some(writer) = db::writer_of(def, &w, &f.id) else {
                 continue;
             };
             if let Some(v) = values.get_mut(&f.name) {
-                *v = untrusted(writer, v.take());
+                *v = untrusted(&writer, v.take());
             }
         }
     }
