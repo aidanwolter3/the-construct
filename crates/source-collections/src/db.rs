@@ -240,21 +240,36 @@ pub fn note_field_writer(
 /// Who last wrote field `id` of a row of `def` whose records are `writers`
 /// ([`row_writers`]), as a guard on that text reads it (issue #289): its
 /// record, else [`WRITER_DERIVED`] for a field computed from other rows (a
-/// lookup, count or rollup, whose sources a filler may have written), else,
-/// for an expression, the first untrusted writer of the fields it reads.
-/// `None`: a person (or Claude).
+/// lookup, count, rollup or subject, whose sources a filler may have
+/// written), else, for an expression or a model's answer, the first
+/// untrusted writer of the fields it reads. A computed field is resolved
+/// through its sources even when it has no record of its own: a person's
+/// write that recomputes it clears its record ([`note_writes`]), though
+/// its text may still be another writer's. `None`: a person (or Claude).
 pub fn writer_of(
     def: &Definition,
     writers: &std::collections::BTreeMap<String, String>,
     id: &str,
 ) -> Option<String> {
+    writer_beyond(def, writers, id, |_| false)
+}
+
+/// [`writer_of`], skipping the writers `kept` accepts: the first other
+/// writer of field `id` or of what it is computed from.
+pub fn writer_beyond(
+    def: &Definition,
+    writers: &std::collections::BTreeMap<String, String>,
+    id: &str,
+    kept: impl Fn(&str) -> bool,
+) -> Option<String> {
     fn go(
         def: &Definition,
         writers: &std::collections::BTreeMap<String, String>,
         id: &str,
+        kept: &dyn Fn(&str) -> bool,
         seen: &mut Vec<String>,
     ) -> Option<String> {
-        if let Some(w) = writers.get(id) {
+        if let Some(w) = writers.get(id).filter(|w| !kept(w)) {
             return Some(w.clone());
         }
         if seen.iter().any(|s| s == id) {
@@ -262,17 +277,26 @@ pub fn writer_of(
         }
         seen.push(id.to_owned());
         let field = def.by_id(id)?;
-        if field.compute.iter().any(|c| c.reads().is_some()) {
-            return Some(WRITER_DERIVED.to_owned());
+        if field
+            .compute
+            .iter()
+            .any(|c| c.reads().is_some() || matches!(c, model::Compute::Subject { .. }))
+        {
+            return Some(WRITER_DERIVED.to_owned()).filter(|w| !kept(w));
         }
         field
             .compute
             .iter()
-            .filter(|c| matches!(c, model::Compute::Expr { .. }))
+            .filter(|c| {
+                matches!(
+                    c,
+                    model::Compute::Expr { .. } | model::Compute::Model { .. }
+                )
+            })
             .flat_map(model::Compute::sources)
-            .find_map(|s| go(def, writers, &s, seen))
+            .find_map(|s| go(def, writers, &s, kept, seen))
     }
-    go(def, writers, id, &mut Vec::new())
+    go(def, writers, id, &kept, &mut Vec::new())
 }
 
 const STAGED: &str = "

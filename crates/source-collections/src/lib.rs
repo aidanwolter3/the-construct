@@ -662,7 +662,7 @@ impl Source for CollectionsAdapter {
             .unwrap_or_default()
     }
 
-    /// A row's fields whose last writer (`db::row_writers`) isn't the owner
+    /// A row's fields whose last writer (`db::writer_beyond`) isn't the owner
     /// or in `keep`, with their aliases and texts; a filler's `detail` (what
     /// a fill met on its pages); nothing of an alert. Anything else (a row's
     /// image results) is others' whole.
@@ -683,13 +683,12 @@ impl Source for CollectionsAdapter {
         let (_, def) = db::latest_def(conn, collection).ok()??;
         let writers = db::row_writers(conn, collection, rest).ok()?;
         let mut out = Vec::new();
-        for (field_id, writer) in writers {
-            if keep.contains(&writer) {
+        // Through a computed field's sources too: a person's write that
+        // recomputes it clears its own record (`db::writer_of`).
+        for f in &def.fields {
+            if db::writer_beyond(&def, &writers, &f.id, |w| keep.contains(w)).is_none() {
                 continue;
             }
-            let Some(f) = def.by_id(&field_id) else {
-                continue;
-            };
             for n in std::iter::once(&f.name).chain(&f.aliases) {
                 out.push(n.clone());
                 if f.kind == model::Kind::Quantity {

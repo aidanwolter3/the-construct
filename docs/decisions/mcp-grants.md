@@ -61,6 +61,12 @@ model-written fields), and a write-only limit let it read every collection.
   (`grant::withhold_drawn`), before layout, so neither the node text nor the screenshot carries it. Each source
   names its entities' fields others wrote (`Source::others_fields`): Collections, a row's fields whose last
   writer (`collections_field_writers`) isn't a person or in `keep_from`, and a filler's `detail`; Dates, none.
+  A computed field's writer is also its sources' (`db::writer_of`): an expression or a model's answer is the
+  writer of a field it reads, and a lookup, count, rollup or subject is `derived` (from other rows), which only
+  `keep_from: ["derived"]` keeps; `export_collection` marks values the same way. Since 2026-12-03 (security
+  audit): a person's write that computes the field again clears its own record, so its record alone let
+  others' text through as the owner's. Considered: recording the sources' writer at each write (every write
+  path, and every row written before, would need it).
   Every field of any other source's entity (an upstream's posts, events, notifications, the inbox) counts as
   others', except an `id` or `uri` that is only an identifier, so a tap still opens its row; device data the pod
   makes (`local://device`, servers, channels, providers) stays. A stripped call can't drive a preview drawn
