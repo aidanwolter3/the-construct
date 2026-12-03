@@ -17,7 +17,7 @@
   },
   "card": {
     "category": "container",
-    "use_when": "One thing in a bordered card: an event, a site, an alert. For several rows in one card use @core/grouped_card."
+    "use_when": "One thing in a bordered card: an event, a site, an alert; with row, its pieces side by side (a status, a goal beside its ring). For several rows in one card use @core/grouped_card."
   },
   "check_circle": {
     "category": "primitive",
