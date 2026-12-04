@@ -75,10 +75,14 @@ fn url(path: &str) -> String {
     })
 }
 
-/// The site's session as a bearer, on a page elsewhere.
-fn authorize(h: &web_sys::Headers) {
+/// The site's session as a bearer, on a page elsewhere: only on a request
+/// to the server itself (`to`, as [`url`] made it), never another host.
+fn authorize(h: &web_sys::Headers, to: &str) {
     REMOTE.with(|r| {
-        if let Some(t) = r.borrow().as_ref().and_then(|rm| rm.token.as_deref()) {
+        if let Some(rm) = r.borrow().as_ref()
+            && let Some(t) = rm.token.as_deref()
+            && crate::same_origin(to, &rm.server)
+        {
             let _ = h.set("authorization", &format!("Bearer {t}"));
         }
     });
@@ -173,12 +177,13 @@ async fn request(method: &str, path: &str, body: Option<&Value>) -> Result<(u16,
     if let Some(b) = body {
         init.set_body(&JsValue::from_str(&b.to_string()));
     }
-    let req = Request::new_with_str_and_init(&url(path), &init).map_err(|e| format!("{e:?}"))?;
+    let to = url(path);
+    let req = Request::new_with_str_and_init(&to, &init).map_err(|e| format!("{e:?}"))?;
     let h = req.headers();
     let _ = h.set(protocol::FEATURES_HEADER, &features_header());
     let _ = h.set("x-construct-client", "web");
     identify(&h);
-    authorize(&h);
+    authorize(&h, &to);
     if body.is_some() {
         let _ = h.set("content-type", "application/json");
     }
@@ -530,14 +535,14 @@ impl WebLoader {
 
     async fn stream_once(&self) -> Result<(), String> {
         let init = RequestInit::new();
-        let req = Request::new_with_str_and_init(&url("/v1/construct/events"), &init)
-            .map_err(|e| format!("{e:?}"))?;
+        let to = url("/v1/construct/events");
+        let req = Request::new_with_str_and_init(&to, &init).map_err(|e| format!("{e:?}"))?;
         let _ = req
             .headers()
             .set(protocol::FEATURES_HEADER, &features_header());
         let _ = req.headers().set("x-construct-client", "web");
         identify(&req.headers());
-        authorize(&req.headers());
+        authorize(&req.headers(), &to);
         let resp: Response = JsFuture::from(window().fetch_with_request(&req))
             .await
             .map_err(|e| format!("{e:?}"))?
@@ -746,7 +751,7 @@ fn fetch_images(store: &construct_render::images::ImageStore, proxy: &str) {
     let s = store.clone();
     store.set_fetcher(move |url| {
         let s = s.clone();
-        let path = if url.starts_with('/') || url.starts_with(&origin) {
+        let path = if crate::same_origin(&url, &origin) {
             url.clone()
         } else {
             format!("{proxy}?url={}", crate::construct::encode(&url))
@@ -773,9 +778,10 @@ fn fetch_images(store: &construct_render::images::ImageStore, proxy: &str) {
 /// `x-construct-client: web`, without which the pod doesn't read the session
 /// cookie and answers 401 (decision `web-client`).
 async fn image_bytes(path: &str) -> Option<Vec<u8>> {
-    let req = Request::new_with_str(&url(path)).ok()?;
+    let to = url(path);
+    let req = Request::new_with_str(&to).ok()?;
     let _ = req.headers().set("x-construct-client", "web");
-    authorize(&req.headers());
+    authorize(&req.headers(), &to);
     let resp: Response = JsFuture::from(window().fetch_with_request(&req))
         .await
         .ok()?

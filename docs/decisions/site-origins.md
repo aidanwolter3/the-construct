@@ -44,7 +44,9 @@ code for a browser session.**
 - **The client** (`construct_web::connect(server, token, page)`): before `start` or `start_public`, every pod path
   goes to `server` with `token`; `page` (the site's path) is where it returns when signed out and the redirect of an
   upstream sign-in (decision `web-upstream-sign-in`: the site's page must be in `PIXELFED_EXTRA_REDIRECTS`), and on a
-  public link the base of the addresses rows get (`/recipes/<row>`).
+  public link the base of the addresses rows get (`/recipes/<row>`). The bearer goes only on a request whose origin
+  is exactly `server`'s (`construct_web::same_origin`, not a prefix of the address: `https://pod.example.evil.example`
+  is another host), and only such an image is fetched directly; any other goes through the pod's image proxy.
 - **`mount.js`** (unhashed, revalidated; it names the hashed glue and the fonts' hash as `app.js` does): draws into
   `#construct-root` (`data-mode="app"`), or the public link `/<handle>/<slug>[/<row>]` for the site's
   `/<slug>[/<row>]` (`data-mode="public" data-handle="<handle>"`). It keeps the session in the site's
