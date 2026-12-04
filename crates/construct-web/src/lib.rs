@@ -138,10 +138,19 @@ mod tests {
         assert!(super::same_origin("https://pod.example", pod));
         assert!(super::same_origin("https://pod.example?x=1", pod));
         assert!(super::same_origin("/v1/x", pod));
-        assert!(!super::same_origin("https://pod.example.evil.example/x.png", pod));
+        assert!(!super::same_origin(
+            "https://pod.example.evil.example/x.png",
+            pod
+        ));
         assert!(!super::same_origin("https://pod.example:444/x", pod));
-        assert!(!super::same_origin("https://pod.example@evil.example/x", pod));
-        assert!(!super::same_origin("https://pod.example\\@evil.example/x", pod));
+        assert!(!super::same_origin(
+            "https://pod.example@evil.example/x",
+            pod
+        ));
+        assert!(!super::same_origin(
+            "https://pod.example\\@evil.example/x",
+            pod
+        ));
         assert!(!super::same_origin("http://pod.example/x", pod));
         assert!(!super::same_origin("//evil.example/x", pod));
         assert!(!super::same_origin("/\\evil.example/x", pod));
