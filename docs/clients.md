@@ -162,7 +162,8 @@ A static site of the owner's (decision [`site-origins`](decisions/site-origins.m
 
 - `data-mode="app"` shows "Open my pod"; the pod code is typed on the server's page (`/web/site`), which sends the
   browser back with a single-use code that `mount.js` trades for a browser session, kept in the site's
-  `localStorage` and sent as a bearer. Log out ends it. For a Pixelfed sign-in from the page, add its address
+  `localStorage` and sent as a bearer, only to the server's own origin (an image on any other host, even one whose
+  address starts the same, goes through the pod's image proxy). Log out ends it. For a Pixelfed sign-in from the page, add its address
   (`https://www.example.com/construct/`) to `PIXELFED_EXTRA_REDIRECTS`.
 - `data-mode="public"` draws the public link `/<handle>/<slug>` at the site's `/<slug>`, and a row's screen at
   `/<slug>/<row>`. A host without rewrites serves `/<slug>/<row>` from its 404 page with the same markup.

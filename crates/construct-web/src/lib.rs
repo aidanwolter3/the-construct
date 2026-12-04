@@ -11,6 +11,20 @@ mod web;
 
 use protocol::DataBundle;
 
+/// Whether `url` is on the server at `origin` (`https://pod.example`, no
+/// trailing slash): a path on it (`/v1/x`, not `//host/x`) or an address
+/// whose origin is exactly it. Only these get the pod's session (decision
+/// `web-client`); `https://pod.example.evil.example/x` merely starts the same.
+pub fn same_origin(url: &str, origin: &str) -> bool {
+    if url.starts_with('/') {
+        return !url.starts_with("//") && !url.starts_with("/\\");
+    }
+    !origin.is_empty()
+        && url
+            .strip_prefix(origin)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', '?', '#']))
+}
+
 /// What a browser is called among the user's devices (decision
 /// `device-versions`), from its user agent: `Chrome on macOS`.
 pub fn browser_name(ua: &str) -> String {
@@ -117,6 +131,23 @@ pub async fn start_public(base: String, row: Option<String>) -> Result<(), wasm_
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_the_servers_own_addresses_are_same_origin() {
+        let pod = "https://pod.example";
+        assert!(super::same_origin("https://pod.example/v1/x", pod));
+        assert!(super::same_origin("https://pod.example", pod));
+        assert!(super::same_origin("https://pod.example?x=1", pod));
+        assert!(super::same_origin("/v1/x", pod));
+        assert!(!super::same_origin("https://pod.example.evil.example/x.png", pod));
+        assert!(!super::same_origin("https://pod.example:444/x", pod));
+        assert!(!super::same_origin("https://pod.example@evil.example/x", pod));
+        assert!(!super::same_origin("https://pod.example\\@evil.example/x", pod));
+        assert!(!super::same_origin("http://pod.example/x", pod));
+        assert!(!super::same_origin("//evil.example/x", pod));
+        assert!(!super::same_origin("/\\evil.example/x", pod));
+        assert!(!super::same_origin("https://evil.example/x", ""));
+    }
+
     #[test]
     fn a_browser_is_named_by_its_user_agent() {
         let mac_chrome = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 \
