@@ -1121,6 +1121,14 @@ impl App {
                 // Settings' "Leave pod on this device": this browser logs
                 // out (its session ends; the pod code still works) and asks
                 // for a code again.
+                // A visitor's own tap on a public page is kept for their
+                // next visit (decision `public-visitor-values`).
+                construct_render::interact::Effect::LocalSet { entity_uri, fields } => {
+                    if let Some(p) = self.public.as_mut() {
+                        p.visitor.record(entity_uri, fields);
+                        store(&p.visitor_key, &p.visitor.to_json());
+                    }
+                }
                 construct_render::interact::Effect::LeftPod => {
                     spawn_local(async {
                         let _ = request("POST", "/web/logout", None).await;
@@ -1307,11 +1315,22 @@ pub async fn start_public(base: &str, row: Option<&str>) -> Result<(), JsValue> 
     let mut session = construct_render::public::session(&copy, Viewport::PHONE)
         .map_err(|e| JsValue::from_str(&e))?;
     fetch_images(&session.images, &format!("{base}/image"));
+    // What this visitor set on their copy last time comes back (decision
+    // `public-visitor-values`), before the first frame and before a row's
+    // screen opens.
+    let visitor_key = format!("{VISITOR_KEY}{base}");
+    let mut visitor = stored(&visitor_key)
+        .map(|s| construct_render::public::VisitorValues::parse(&s))
+        .unwrap_or_default();
+    visitor.restore(&mut session);
+    store(&visitor_key, &visitor.to_json());
     // On a site (decision `site-origins`) the addresses are the site's page.
     let address = remote_page().unwrap_or_else(|| base.to_owned());
     let public = Public {
         base: address.clone(),
         rows: protocol::public_rows::rows(&copy),
+        visitor_key,
+        visitor,
     };
     if let Some(name) = row {
         // The list is the page's first history entry, at the list's
@@ -1334,6 +1353,39 @@ pub async fn start_public(base: &str, row: Option<&str>) -> Result<(), JsValue> 
 struct Public {
     base: String,
     rows: Vec<protocol::public_rows::Row>,
+    /// Where this browser keeps the visitor's own values for this link.
+    visitor_key: String,
+    /// The visitor's own values (`action.local.set` on their copy).
+    visitor: construct_render::public::VisitorValues,
+}
+
+/// The `localStorage` key a public link's visitor values are kept under,
+/// followed by the link's path (`/s/pub-…` or `/<handle>/<slug>`).
+const VISITOR_KEY: &str = "construct.visitor:";
+
+/// A `localStorage` item; none where storage is blocked (some private
+/// windows, a page in a frame that refuses it).
+fn stored(key: &str) -> Option<String> {
+    window()
+        .local_storage()
+        .ok()
+        .flatten()?
+        .get_item(key)
+        .ok()
+        .flatten()
+}
+
+/// Keeps a `localStorage` item, quietly not where storage is blocked or
+/// full; an empty value removes it.
+fn store(key: &str, value: &str) {
+    let Some(s) = window().local_storage().ok().flatten() else {
+        return;
+    };
+    let _ = if value == "[]" {
+        s.remove_item(key)
+    } else {
+        s.set_item(key, value)
+    };
 }
 
 /// Puts a session on the page's canvas and runs it.
