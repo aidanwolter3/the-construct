@@ -263,6 +263,11 @@ admin pod: a temporary pod can't share a public page (decision [`web-on-staging`
   server's `/embed.js`; decision [`public-link-embeds`](decisions/public-link-embeds.md)). Any site may frame it
   unless `embed_origins: ["https://blog.example"]` names the sites that may (`[]`: any again; left out, a share
   keeps the list). No other page of the server can be framed.
+- A page keeps `action.local.set`, so a visitor can mark things on their own copy (a lesson's "Mark read", a row
+  opened). Their browser keeps what they set, per link, in `localStorage` (entity URI and field, at most 32 KiB, the
+  oldest going first), and the next visit puts it back; a row the copy no longer holds is forgotten, and a private
+  window or blocked storage keeps nothing. A "Clear my progress" button is the layout's: an `action.local.set` back
+  to the default (decision [`public-visitor-values`](decisions/public-visitor-values.md)).
 - `list_public_links` lists them (with `embed`, the snippet while the page's address is known); `unshare_publicly
   {link}` stops one at once and its copy leaves the server.
 
