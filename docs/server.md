@@ -46,7 +46,7 @@ settings are logged at startup.
 | `CONSTRUCT_INSECURE_OPEN_POD_ON_NETWORK` | unset | `1` allows the open pod on a non-loopback address: everyone who can reach the server gets that pod and its sign-ins. Only on a network you trust. |
 | `CONSTRUCT_TEMP_PODS` | unset | `1`: anyone may create a temporary pod (`POST /v1/pods/temporary`). |
 | `CONSTRUCT_TEMP_POD_HOURS` | `24` | Temporary pod lifetime (1..=720). |
-| `CONSTRUCT_TEMP_POD_MAX` | `50` | Live temporary pods at most. |
+| `CONSTRUCT_TEMP_POD_MAX` | `50` | Live temporary pods at most. Each IPv4 address or IPv6 /64 may make 5 an hour, each IPv4 /24 or IPv6 /48 10. |
 
 ### Storage limits (decision [`pod-storage-limits`](decisions/pod-storage-limits.md))
 
