@@ -248,7 +248,77 @@ const MIGRATIONS: &[Step] = &[
          PRIMARY KEY (month, kind)
      ) WITHOUT ROWID;",
     ),
+    // 17 (decision `mcp-call-log`): no two of a pod's MCP credentials share
+    // a label, since the pod's call log and `undo_background` tell them apart
+    // by it and a client picks its own name when it registers. The oldest
+    // keeps its name; later ones become "Claude (2)", "Claude (3)".
+    Step::rust("mcp_labels_unique", unique_mcp_labels),
 ];
+
+/// The longest label part kept before a " (n)" suffix, so that a label stays
+/// within what the pod's call log keeps of it (80 characters).
+const MCP_LABEL_BASE_CHARS: usize = 72;
+
+/// `wanted` as a label none of `taken` has (compared without case): itself,
+/// cleaned and shortened, else with the first free " (n)" from 2.
+fn unique_label(wanted: &str, taken: &[String]) -> String {
+    let clean: String = wanted
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let base: String = clean.trim().chars().take(MCP_LABEL_BASE_CHARS).collect();
+    let base = match base.trim() {
+        "" => "An MCP client".to_owned(),
+        b => b.to_owned(),
+    };
+    let free = |l: &str| {
+        let l = l.to_lowercase();
+        !taken.iter().any(|t| t.trim().to_lowercase() == l)
+    };
+    if free(&base) {
+        return base;
+    }
+    (2..)
+        .map(|n| format!("{base} ({n})"))
+        .find(|l| free(l))
+        .unwrap_or(base)
+}
+
+/// The labels of pod `pod_id`'s MCP credentials.
+fn mcp_labels(conn: &Connection, pod_id: &str) -> rusqlite::Result<Vec<String>> {
+    let mut stmt = conn.prepare(
+        "SELECT COALESCE(label, '') FROM credentials WHERE pod_id = ?1 AND kind = 'mcp'",
+    )?;
+    stmt.query_map([pod_id], |r| r.get(0))?.collect()
+}
+
+pub(crate) fn unique_mcp_labels(tx: &rusqlite::Transaction<'_>) -> rusqlite::Result<()> {
+    let rows: Vec<(String, String, String)> = {
+        let mut stmt = tx.prepare(
+            "SELECT token_hash, pod_id, COALESCE(label, '') FROM credentials
+             WHERE kind = 'mcp' ORDER BY pod_id, created_at, token_hash",
+        )?;
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<rusqlite::Result<_>>()?
+    };
+    let mut pod = String::new();
+    let mut taken: Vec<String> = Vec::new();
+    for (hash, pod_id, label) in rows {
+        if pod_id != pod {
+            pod.clone_from(&pod_id);
+            taken.clear();
+        }
+        let unique = unique_label(&label, &taken);
+        if unique != label {
+            tx.execute(
+                "UPDATE credentials SET label = ?2 WHERE token_hash = ?1",
+                params![hash, unique],
+            )?;
+        }
+        taken.push(unique);
+    }
+    Ok(())
+}
 
 pub(crate) fn hash_link_tokens(tx: &rusqlite::Transaction<'_>) -> rusqlite::Result<()> {
     use pod_core::construct::share::{is_token_id, token_id};
@@ -598,8 +668,10 @@ impl HostStore {
         label: &str,
         access: Access,
     ) -> rusqlite::Result<()> {
+        let conn = self.conn();
+        let label = unique_label(label, &mcp_labels(&conn, pod_id)?);
         // A local key that sat unused past the idle limit works again.
-        self.conn().execute(
+        conn.execute(
             "INSERT INTO credentials (token_hash, pod_id, kind, created_at, label, last_used_at, access)
              VALUES (?1, ?2, 'mcp', ?3, ?4, ?3, ?5)
              ON CONFLICT (token_hash) DO UPDATE SET last_used_at = excluded.last_used_at
@@ -659,7 +731,10 @@ impl HostStore {
 
     /// Add an MCP credential to a pod: `label` says whose it is and
     /// `redirect_host` where its OAuth flow sent the code (none from the
-    /// CLI).
+    /// CLI). The label is made unique among the pod's MCP credentials
+    /// ("Claude (2)"), since the pod's call log and `undo_background` tell
+    /// credentials apart by it and an OAuth client names itself (decision
+    /// `mcp-call-log`). The label it got.
     pub fn insert_mcp_credential(
         &self,
         pod_id: &str,
@@ -667,8 +742,10 @@ impl HostStore {
         label: &str,
         redirect_host: Option<&str>,
         access: Access,
-    ) -> rusqlite::Result<()> {
-        self.conn().execute(
+    ) -> rusqlite::Result<String> {
+        let conn = self.conn();
+        let label = unique_label(label, &mcp_labels(&conn, pod_id)?);
+        conn.execute(
             "INSERT INTO credentials
                  (token_hash, pod_id, kind, created_at, label, last_used_at, redirect_host, access)
              VALUES (?1, ?2, 'mcp', ?3, ?4, ?3, ?5, ?6)",
@@ -681,7 +758,7 @@ impl HostStore {
                 access.id()
             ],
         )?;
-        Ok(())
+        Ok(label)
     }
 
     /// A pod's working MCP credentials (not idle past [`MCP_IDLE_SECS`]),
@@ -1120,6 +1197,85 @@ mod tests {
         assert!(s.live_pod("a").unwrap().is_none());
         s.delete_pod("a").unwrap();
         assert!(s.pod_by_name("n-a").unwrap().is_none());
+    }
+
+    #[test]
+    fn mcp_labels_are_unique_in_a_pod() {
+        let store = HostStore::open_in_memory().unwrap();
+        for id in ["p1", "p2"] {
+            let pod = PodRow {
+                id: id.into(),
+                name: id.into(),
+                kind: PodKind::Admin,
+                created_at: 1,
+                expires_at: None,
+            };
+            store.insert_pod(&pod, &format!("tok-{id}")).unwrap();
+        }
+        let add = |pod: &str, hash: &str, label: &str| {
+            store
+                .insert_mcp_credential(pod, hash, label, None, Access::Edit)
+                .unwrap()
+        };
+        assert_eq!(add("p1", "h1", "Claude"), "Claude");
+        assert_eq!(add("p1", "h2", "Claude"), "Claude (2)");
+        assert_eq!(add("p1", "h3", " claude "), "claude (3)");
+        // Another pod's names don't count.
+        assert_eq!(add("p2", "h4", "Claude"), "Claude");
+        // A long name keeps its suffix within what the call log keeps.
+        let long = "x".repeat(100);
+        add("p1", "h5", &long);
+        let again = add("p1", "h6", &long);
+        assert!(
+            again.ends_with(" (2)") && again.chars().count() <= 80,
+            "{again}"
+        );
+        assert_eq!(add("p1", "h7", "\n"), "An MCP client");
+
+        // Credentials from before keep the oldest's name and number the rest.
+        let conn = store.conn();
+        conn.execute(
+            "UPDATE credentials SET label = 'Claude' WHERE kind = 'mcp'",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE credentials SET created_at = 5 WHERE token_hash = 'h1'",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE credentials SET created_at = 1 WHERE token_hash = 'h2'",
+            [],
+        )
+        .unwrap();
+        let tx =
+            rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Deferred)
+                .unwrap();
+        unique_mcp_labels(&tx).unwrap();
+        tx.commit().unwrap();
+        let label_of = |h: &str| -> String {
+            conn.query_row(
+                "SELECT label FROM credentials WHERE token_hash = ?1",
+                [h],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+        assert_eq!(label_of("h2"), "Claude");
+        assert_eq!(label_of("h4"), "Claude");
+        let mut p1: Vec<String> = ["h1", "h3", "h5", "h6", "h7"].map(label_of).into();
+        p1.sort();
+        assert_eq!(
+            p1,
+            [
+                "Claude (2)",
+                "Claude (3)",
+                "Claude (4)",
+                "Claude (5)",
+                "Claude (6)"
+            ]
+        );
     }
 
     #[test]
