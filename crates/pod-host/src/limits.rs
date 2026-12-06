@@ -1,9 +1,11 @@
 //! Fixed-window rate limits per key (a client address), in memory, with a
 //! bounded number of keys.
 //!
-//! A key's window is never dropped before it ends: when the table is full of
-//! live windows a new key is refused (fails closed) rather than evicting
-//! someone's count, so cycling through many addresses can't reset one's own
+//! When the table is full of live windows, a new key takes the slot of the
+//! key with the fewest hits (the oldest of those) rather than being refused:
+//! refusing would let a table filled from many addresses lock every new
+//! caller out. A key at its limit is dropped only once every other key has as
+//! many hits, so cycling through addresses doesn't reset one's own count
 //! (decision `pod-storage-limits`). Callers pair a narrow key with a wide one
 //! ([`TwoLevel`]) so one network can't fill the table alone.
 
@@ -36,8 +38,8 @@ impl RateLimit {
         }
     }
 
-    /// Count one attempt for `key`; false when over the limit, or when `key`
-    /// is new and every slot holds a live window.
+    /// Count one attempt for `key`; false when over the limit. A new key,
+    /// when every slot holds a live window, takes the least-used one's slot.
     pub fn allow(&self, key: &str) -> bool {
         let now = Instant::now();
         let mut hits = self.hits.lock().unwrap_or_else(|e| e.into_inner());
@@ -45,7 +47,13 @@ impl RateLimit {
             let window = self.window;
             hits.retain(|_, (start, _)| now.duration_since(*start) < window);
             if hits.len() >= self.max_keys {
-                return false;
+                let least = hits
+                    .iter()
+                    .min_by_key(|(_, (start, count))| (*count, *start))
+                    .map(|(k, _)| k.clone());
+                if let Some(least) = least {
+                    hits.remove(&least);
+                }
             }
         }
         let entry = hits.entry(key.to_owned()).or_insert((now, 0));
@@ -58,11 +66,14 @@ impl RateLimit {
 }
 
 /// A limit per narrow key (an IPv4 address, an IPv6 /64) under a looser one
-/// per wide key (an IPv6 /48). A request over the wide limit is not counted
-/// against the narrow one, so one /48 adds a bounded number of narrow keys.
+/// per wide key (an IPv6 /48, and an IPv4 /24 when `v4_wide`). A request over
+/// the wide limit is not counted against the narrow one, so one /48 adds a
+/// bounded number of narrow keys.
 pub struct TwoLevel {
     pub narrow: RateLimit,
     pub wide: RateLimit,
+    /// Whether IPv4 addresses are also limited per /24.
+    pub v4_wide: bool,
 }
 
 impl TwoLevel {
@@ -75,6 +86,7 @@ impl TwoLevel {
         Self {
             narrow: RateLimit::new(10, Duration::from_secs(60)),
             wide: RateLimit::new(50, Duration::from_secs(60)),
+            v4_wide: false,
         }
     }
 
@@ -84,21 +96,29 @@ impl TwoLevel {
         Self {
             narrow: RateLimit::new(20, Duration::from_secs(3600)),
             wide: RateLimit::new(40, Duration::from_secs(3600)),
+            v4_wide: false,
         }
     }
 
-    /// Temporary pods: 5 an hour per IPv4 address or IPv6 /64, 10 per /48
-    /// (security audit #31, M2: a /48 holds 65536 /64s, and a few are
-    /// enough to take every temporary pod).
+    /// Temporary pods: 5 an hour per IPv4 address or IPv6 /64, 10 per IPv6
+    /// /48 or IPv4 /24 (security audit #31, M2: a /48 holds 65536 /64s, and
+    /// a few are enough to take every temporary pod; so were ten IPv4
+    /// addresses, which one /24 holds).
     pub fn temp_creates() -> Self {
         Self {
             narrow: RateLimit::new(5, Duration::from_secs(3600)),
             wide: RateLimit::new(10, Duration::from_secs(3600)),
+            v4_wide: true,
         }
     }
 
     pub fn allow(&self, keys: &ClientKeys) -> bool {
-        if let Some(wide) = &keys.wide
+        let wide = match &keys.wide {
+            Some(w) => Some(w),
+            None if self.v4_wide => keys.v4_net.as_ref(),
+            None => None,
+        };
+        if let Some(wide) = wide
             && !self.wide.allow(wide)
         {
             return false;
@@ -114,6 +134,9 @@ pub struct ClientKeys {
     pub narrow: String,
     /// The IPv6 /48 (none for IPv4: one address is already scarce).
     pub wide: Option<String>,
+    /// The IPv4 /24, for limits that also count per IPv4 network
+    /// ([`TwoLevel::v4_wide`]).
+    pub v4_net: Option<String>,
 }
 
 impl ClientKeys {
@@ -126,6 +149,7 @@ impl ClientKeys {
                     Self {
                         narrow: format!("{:x}:{:x}:{:x}:{:x}::/64", s[0], s[1], s[2], s[3]),
                         wide: Some(format!("{:x}:{:x}:{:x}::/48", s[0], s[1], s[2])),
+                        v4_net: None,
                     }
                 }
             },
@@ -133,6 +157,7 @@ impl ClientKeys {
             None => Self {
                 narrow: "unknown".to_owned(),
                 wide: None,
+                v4_net: None,
             },
         }
     }
@@ -141,6 +166,10 @@ impl ClientKeys {
         Self {
             narrow: v4.to_string(),
             wide: None,
+            v4_net: {
+                let o = v4.octets();
+                Some(format!("{}.{}.{}.0/24", o[0], o[1], o[2]))
+            },
         }
     }
 }
@@ -171,25 +200,37 @@ mod tests {
     /// Security audit #31 (M2): cycling through new keys used to evict the
     /// oldest window, resetting the attacker's own count.
     #[test]
-    fn new_keys_cannot_evict_a_live_window() {
+    fn new_keys_cannot_evict_a_limited_window() {
         let l = RateLimit::with_capacity(2, Duration::from_secs(60), 3);
         assert!(l.allow("me") && l.allow("me"));
         assert!(!l.allow("me"));
         assert!(l.allow("x1") && l.allow("x2"));
-        // Full of live windows: new keys fail closed, "me" stays counted.
+        // Full of live windows: new keys take the least-used slots, and
+        // "me" (the oldest) stays counted.
         for i in 0..10 {
-            assert!(!l.allow(&format!("y{i}")));
+            assert!(l.allow(&format!("y{i}")));
         }
         assert!(!l.allow("me"));
-        // A known key still gets its own answer.
-        assert!(l.allow("x1"));
+        assert!(l.hits.lock().unwrap().len() <= 3);
+    }
+
+    /// A table full of live windows used to refuse every new key, so many
+    /// addresses could lock every new caller out.
+    #[test]
+    fn a_full_table_still_lets_new_keys_in() {
+        let l = RateLimit::with_capacity(1, Duration::from_secs(60), 3);
+        for k in ["a", "b", "c"] {
+            assert!(l.allow(k));
+        }
+        assert!(l.allow("new"), "a new caller is let in");
+        assert!(!l.allow("new"), "and then counted");
     }
 
     #[test]
     fn expired_windows_make_room() {
         let l = RateLimit::with_capacity(1, Duration::from_millis(40), 2);
         assert!(l.allow("a") && l.allow("b"));
-        assert!(!l.allow("c"));
+        assert!(!l.allow("a") && !l.allow("b"));
         std::thread::sleep(Duration::from_millis(50));
         assert!(l.allow("c"));
         assert!(l.hits.lock().unwrap().len() <= 2);
@@ -200,6 +241,7 @@ mod tests {
         let l = TwoLevel {
             narrow: RateLimit::new(2, Duration::from_secs(60)),
             wide: RateLimit::new(4, Duration::from_secs(60)),
+            v4_wide: false,
         };
         let key = |ip: &str| ClientKeys::of(Some(ip.parse().unwrap()));
         let a = key("2001:db8:1:1::1");
@@ -215,6 +257,31 @@ mod tests {
         // IPv4 (also mapped) has no wide key.
         assert_eq!(key("::ffff:198.51.100.1"), key("198.51.100.1"));
         assert_eq!(key("198.51.100.1").wide, None);
+        // Without `v4_wide`, a /24's addresses are not counted together.
+        for i in 0..10 {
+            assert!(l.allow(&key(&format!("198.51.100.{}", 10 + i))));
+        }
+    }
+
+    /// Ten addresses of one IPv4 /24 could take all 50 temporary pods in an
+    /// hour, holding them for a day.
+    #[test]
+    fn temporary_pods_are_limited_per_ipv4_24() {
+        let l = TwoLevel::temp_creates();
+        let key = |ip: &str| ClientKeys::of(Some(ip.parse().unwrap()));
+        assert_eq!(
+            key("198.51.100.7").v4_net.as_deref(),
+            Some("198.51.100.0/24")
+        );
+        let mut made = 0;
+        for i in 0..10 {
+            for _ in 0..5 {
+                made += u32::from(l.allow(&key(&format!("198.51.100.{i}"))));
+            }
+        }
+        assert_eq!(made, 10, "the /24's limit");
+        // Another /24 is not affected.
+        assert!(l.allow(&key("203.0.113.1")));
     }
 
     /// One /48 cycling through its 65536 /64s used to fill the pod-code and
