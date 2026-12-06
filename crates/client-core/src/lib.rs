@@ -51,6 +51,7 @@ pub mod catalog;
 pub mod construct;
 pub mod events;
 pub mod identity;
+pub mod image_cache;
 /// The mutation-expression evaluator, shared with the Rust renderer.
 pub use protocol::expr;
 pub mod notify;
@@ -1559,6 +1560,9 @@ struct Inner {
     /// Where staged attachments are written (`<storage>/attachments`, or a
     /// temporary directory for an in-memory store).
     attachments_dir: PathBuf,
+    /// Downloaded images (`<storage_path>/images/`, decision
+    /// `image-caches`); none without a storage path.
+    images: Option<Arc<image_cache::ImageCache>>,
     /// The pod's construct ([`construct`]).
     construct: Mutex<construct::Construct>,
     /// The pod has no usage route (an older server): stop keeping usage
@@ -1882,6 +1886,12 @@ impl ConstructEngine {
         } else {
             PathBuf::from(storage_path).join("attachments")
         };
+        let images = (!storage_path.is_empty()).then(|| {
+            Arc::new(image_cache::ImageCache::open(
+                PathBuf::from(storage_path).join(image_cache::IMAGES_DIR),
+                image_cache::DEVICE_CACHE_BYTES,
+            ))
+        });
         let mut state = State {
             workspace_id: workspace_id.to_owned(),
             store,
@@ -1930,6 +1940,7 @@ impl ConstructEngine {
             pending_reads: Mutex::new(Vec::new()),
             stream_wake: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             attachments_dir,
+            images,
             construct: Mutex::new(construct::Construct::default()),
             usage_off: std::sync::atomic::AtomicBool::new(false),
             usage_wake: Arc::new(std::sync::atomic::AtomicBool::new(true)),
@@ -2236,6 +2247,13 @@ impl ConstructEngine {
     /// drawn from.
     pub fn attachments_dir(&self) -> &Path {
         &self.inner.attachments_dir
+    }
+
+    /// The pod's downloaded images on this device (none without a storage
+    /// path): the renderer reads them before the network, and leaving the
+    /// pod clears them (decision `image-caches`).
+    pub fn image_cache(&self) -> Option<Arc<image_cache::ImageCache>> {
+        self.inner.images.clone()
     }
 
     /// Forget a staged attachment the user removed before sending it.
@@ -3719,6 +3737,10 @@ impl Inner {
         lock(&self.device).registered_for = None;
         // Another pod has another construct.
         *lock(&self.construct) = construct::Construct::default();
+        // And other images.
+        if let Some(images) = &self.images {
+            images.clear();
+        }
         let (snap, token) = {
             let mut st = lock(&self.state);
             let token = st.session.take().map(|s| s.token);
@@ -4069,8 +4091,12 @@ impl Inner {
             (st.snapshot(), replaced)
         };
         if let Some(old) = &replaced {
-            // Another pod has another construct and its own device record.
+            // Another pod has another construct, images and its own device
+            // record.
             *lock(&self.construct) = construct::Construct::default();
+            if let Some(images) = &self.images {
+                images.clear();
+            }
             lock(&self.device).registered_for = None;
             // The old session stays valid on its pod: take this device off
             // it so that pod pushes nothing here (on this auth thread).

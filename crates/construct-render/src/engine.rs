@@ -510,7 +510,12 @@ impl PodEngine {
             base: self.base.clone(),
             bearer: Arc::new(move || engine.upgrade().and_then(|e| e.session_bearer())),
         };
-        remote::fetch_images(&s.images, Some(self.engine.attachments_dir()), Some(pod));
+        remote::fetch_images(
+            &s.images,
+            Some(self.engine.attachments_dir()),
+            Some(pod),
+            self.engine.image_cache(),
+        );
         self.reload_device();
         s
     }

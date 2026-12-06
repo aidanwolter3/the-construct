@@ -55,7 +55,7 @@ settings are logged at startup.
 | `CONSTRUCT_UPLOAD_MAX_BYTES` | 20 MB | Largest single upload (`POST /v1/uploads`). |
 | `CONSTRUCT_POD_UPLOAD_QUOTA_BYTES` | 500 MiB | All of an admin pod's uploads together. |
 | `CONSTRUCT_TEMP_POD_UPLOAD_QUOTA_BYTES` | 6 MiB | The same for a temporary pod. |
-| `CONSTRUCT_POD_STORAGE_QUOTA_BYTES` | 768 MiB | An admin pod's whole database: uploads, layouts and their versions, components, collections. Past it, writes get 507 `pod_storage_full`. |
+| `CONSTRUCT_POD_STORAGE_QUOTA_BYTES` | 768 MiB | An admin pod's whole database: uploads, layouts and their versions, components, collections. Past it, writes get 507 `pod_storage_full`. The pod's image cache (`image_cache/`, at most 128 MiB, 2 MiB for a temporary pod) shares it and gives way to the database (decision `image-caches`). |
 | `CONSTRUCT_TEMP_POD_STORAGE_QUOTA_BYTES` | 8 MiB | The same for a temporary pod. |
 | `CONSTRUCT_TEMP_POD_TOTAL_BYTES` | 400 MiB | All temporary pods together: a new one is refused (503 `temporary_pods_full`) when the live ones, each counted at its storage quota, would pass it. With the defaults, 50 fit. |
 | `CONSTRUCT_MIN_FREE_DISK_BYTES` | 100 MiB | Below this free space, uploads, new temporary pods and OAuth client registrations are refused, so other writes keep working. |

@@ -141,6 +141,9 @@ pub struct AppState {
     upload_quota_bytes: Option<u64>,
     /// Uploads are refused when the data volume is nearly full.
     disk_guard: Option<disk::DiskGuard>,
+    /// Other sites' images kept for `/v1/image` (decision `image-caches`);
+    /// `None`: fetched every time.
+    image_cache: Option<Arc<image_proxy::ImageCache>>,
     /// Set once the adapters' [`Source::resume`] and the upload sweeper
     /// have been started for this pod.
     started: std::sync::atomic::AtomicBool,
@@ -246,6 +249,7 @@ impl AppState {
             upload_max_bytes: uploads::max_bytes_from_env(),
             upload_quota_bytes: None,
             disk_guard: None,
+            image_cache: None,
             started: std::sync::atomic::AtomicBool::new(false),
             sse_keepalive: layouts::DEFAULT_KEEPALIVE,
             sse_streams: Mutex::new(HashMap::new()),
@@ -394,6 +398,17 @@ impl AppState {
     pub fn with_disk_guard(mut self, guard: Option<disk::DiskGuard>) -> Self {
         self.disk_guard = guard;
         self
+    }
+
+    /// Keep proxied images in `cache` (the host gives each pod its own,
+    /// decision `image-caches`).
+    pub fn with_image_cache(mut self, cache: Option<image_proxy::ImageCache>) -> Self {
+        self.image_cache = cache.map(Arc::new);
+        self
+    }
+
+    pub fn image_cache(&self) -> Option<&Arc<image_proxy::ImageCache>> {
+        self.image_cache.as_ref()
     }
 
     pub fn disk_guard(&self) -> Option<&disk::DiskGuard> {
