@@ -7,7 +7,7 @@ use std::time::Duration;
 use axum::http::StatusCode;
 use pod_core::tz::jiff::{Timestamp, ToSpan};
 use serde_json::json;
-use source_agents::db;
+use source_agents::{db, schedules};
 
 use crate::notify::notifications;
 use crate::runner::{agents_layout, call, signed_in, until, workspace};
@@ -101,6 +101,27 @@ async fn a_refused_sign_in_is_said_once_and_holds_the_schedules_there() {
             .any(|n| n["title"].as_str().unwrap().starts_with("Needs you")),
         "no per-run notice: {n:#?}"
     );
+    // The timer finds it again every pass but hands it on only once (each
+    // hand-on looks up the warning's owner across every layout).
+    let runner = db::runner(pod.store()).unwrap().unwrap();
+    let clients = source_agents::cap::Clients::new(true);
+    for _ in 0..2 {
+        let pass = schedules::tick(
+            &pod,
+            &clients,
+            Some(&runner),
+            Timestamp::now().as_millisecond(),
+        )
+        .await;
+        assert!(
+            !pass
+                .notices
+                .iter()
+                .any(|n| matches!(n, schedules::Notice::Trouble { .. })),
+            "handed on again: {:?}",
+            pass.notices.len()
+        );
+    }
     let ws = workspace(&pod, &app).await;
     assert_eq!(
         ws["entities"]["agents://schedules/tidy"]["last_status_text"],
