@@ -364,10 +364,13 @@ fn forms(v: &str) -> Vec<String> {
         }
     }
     let json = serde_json::to_string(v).unwrap_or_default();
+    let json = json.trim_matches('"').to_owned();
     let mut out = vec![
         v.to_owned(),
         pct,
-        json.trim_matches('"').to_owned(),
+        // As PHP's json_encode writes it.
+        json.replace('/', "\\/"),
+        json,
         b64(v.as_bytes(), STD, true),
         b64(v.as_bytes(), STD, false),
         b64(v.as_bytes(), URL, true),
@@ -382,7 +385,9 @@ fn forms(v: &str) -> Vec<String> {
 /// (base64, URL-encoded, JSON-escaped), replaced by a marker: a host that
 /// echoes the request's headers must not put the key in Claude's context
 /// (issue #460). Longest first, so a header value goes before the secret
-/// inside it.
+/// inside it. A body can escape a secret in more ways than these (`\uXXXX`,
+/// HTML entities), so what is read from it is scrubbed again once decoded
+/// ([`redact_value`]).
 pub fn redact(text: &str, sensitive: &[String]) -> String {
     let mut all: Vec<String> = sensitive.iter().flat_map(|v| forms(v)).collect();
     all.sort_by_key(|f| std::cmp::Reverse(f.len()));
@@ -392,6 +397,17 @@ pub fn redact(text: &str, sensitive: &[String]) -> String {
         out = out.replace(&f, REDACTED);
     }
     out
+}
+
+/// `v` with [`redact`] applied to every string in it: the values read from
+/// a body, once its escapes are decoded.
+pub fn redact_value(v: &mut Value, sensitive: &[String]) {
+    match v {
+        Value::String(s) => *s = redact(s, sensitive),
+        Value::Array(a) => a.iter_mut().for_each(|v| redact_value(v, sensitive)),
+        Value::Object(o) => o.values_mut().for_each(|v| redact_value(v, sensitive)),
+        _ => {}
+    }
 }
 
 /// `headers` for a request to `url`, with each `{secret:<name>}` replaced
@@ -1732,6 +1748,9 @@ async fn run_fetch(
     let ids: Vec<String> = map.keys().cloned().collect();
     let caps = adapter.caps();
     let zone = filler.zone();
+    // Every secret sent in this run, to scrub again from what is read.
+    let sent = std::sync::Mutex::new(Vec::<String>::new());
+    let sent = &sent;
     let get = |u: String, etag: Option<String>, lm: Option<String>| async move {
         if let Some(r) = filler.render() {
             return render_page(pod, adapter, &u, r).await;
@@ -1739,6 +1758,9 @@ async fn run_fetch(
         // Per URL: a secret goes only to its own host.
         let resolved = resolve_headers(pod.store(), headers, &u, adapter.allow_private_hosts())
             .map_err(web_extract::fetch::FetchError::new)?;
+        if let Ok(mut sent) = sent.lock() {
+            sent.extend(resolved.sensitive.iter().cloned());
+        }
         let client = if resolved.has_secret {
             adapter.secret_fetch_client()
         } else {
@@ -1775,14 +1797,25 @@ async fn run_fetch(
         let pairs = pairs.clone();
         let ids = ids.clone();
         async move {
+            let sensitive = sent.lock().map(|s| s.clone()).unwrap_or_default();
+            // The body was scrubbed as it came, but its escapes (`\u002F`,
+            // `&#x2F;`) are decoded only now (issue #460).
+            let scrub = |mut rows: Vec<Map<String, Value>>| {
+                if !sensitive.is_empty() {
+                    rows.iter_mut()
+                        .flat_map(|r| r.values_mut())
+                        .for_each(|v| redact_value(v, &sensitive));
+                }
+                rows
+            };
             match spec {
-                Some(spec) => web_extract::items::extract(&spec, &body, &page, &pairs),
+                Some(spec) => web_extract::items::extract(&spec, &body, &page, &pairs).map(scrub),
                 None => {
                     let Some(agent) = adapter.agent() else {
                         return Err(NO_AGENT.to_owned());
                     };
                     let fields = agent_fields(def, &ids);
-                    let text = web_extract::html::to_text(&body);
+                    let text = redact(&web_extract::html::to_text(&body), &sensitive);
                     let rows = agent
                         .read_page(PageRequest {
                             pod,
@@ -1795,7 +1828,7 @@ async fn run_fetch(
                             with_past: filler.upcoming.is_some(),
                         })
                         .await?;
-                    Ok(by_ids(def, rows, &ids))
+                    Ok(scrub(by_ids(def, rows, &ids)))
                 }
             }
         }

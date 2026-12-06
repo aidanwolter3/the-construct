@@ -459,8 +459,9 @@ so change a site with `set_filler` and its id rather than removing and adding it
   `hint`) a model reads that page for those fields, for pages with no structured data (decision `details-llm`). Conditional requests and a body hash skip unchanged pages; errors back off; values are coerced to the fields'
   types. Headers can carry a sealed secret (`collections_set_secret`, with the host it may be sent to; a
   request to any other host, a redirect off it, or a plain `http://` request doesn't get it; `collections_preview` and every
-  fill (one URL or each row's page) scrub the secret, and its base64, URL-encoded and JSON-escaped forms, from what a host
-  answers before anything is extracted, so one that echoes request headers can't put the key in rows, a model's prompt or
+  fill (one URL or each row's page) scrub the secret, and its base64, URL-encoded and JSON-escaped (also `\/`) forms, from what a host
+  answers before anything is extracted, and again from the decoded text and extracted values (a body may escape it as
+  `\uXXXX` or HTML entities), so one that echoes request headers can't put the key in rows, a model's prompt or
   Claude's context). Extraction lives in
   `crates/web-extract`.
 - **Per-row fetches:** `url_field` fills each row from its own page; `query_field` (with `extract: "llm"` and
