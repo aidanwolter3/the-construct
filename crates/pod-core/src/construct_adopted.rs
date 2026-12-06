@@ -597,8 +597,8 @@ mod tests {
             assert!(outward(&r(kind, v)).is_some(), "{kind} {v}");
         }
         for (kind, v) in [
-            ("endpoint", "/v1/collections/chores/create"),
-            ("endpoint", "/v1/collections/chores/delete"),
+            ("endpoint", "/v1/notes/chores/create"),
+            ("endpoint", "/v1/notes/chores/delete"),
             ("endpoint", "/v1/edit-groups/revert"),
             ("device", "open_url"),
             ("reads", "/v1/agents/sessions"),

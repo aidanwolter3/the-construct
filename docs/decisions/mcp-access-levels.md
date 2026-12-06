@@ -74,3 +74,19 @@ fillers does; `checklist` stays `edit`.
 
 Not done: per-action approval on a device (the other option) and per-tool grants. A connection at `outward` is as
 trusted as before this decision, so the owner should give it only to an app they trust with that.
+
+Since then too (2026-12-06, security audit): layout, component and edit-group writes needed only `edit`, and
+nothing looked at what the written tree's actions reach, so an `edit` connection (or a scoped grant that applies
+edit groups unattended) could plant a button posting `/v1/agents/schedules/create`, `/v1/jacks/plug` or
+`/v1/connected-apps/access`, and the owner's tap ran it with the owner's session: the outward action, done for
+Claude. Below `outward`, every write of the construct (`construct::write::run_write`: layouts, components, copies,
+restores, edit groups, checkpoints, background undo, adoptions) now walks each name it moved, followers re-sealed
+over a changed component included, with the adoption check's reach finder (`construct::adopted::outward_reach`:
+the element materialized, plus what the inputs it binds make an element it embeds or opens reach), and refuses
+with `access_too_low` (`needs: outward`, the `reaches` listed; nothing is written) an outward action that none of
+that name's earlier versions (the last 100) reached. Outward here is an agents, jacks or auth endpoint (connected
+apps' `access` and `revoke` count as auth, in the adoption classes too), one whose first segment is named only at
+the tap, an `action.auth.*` intent, or a dangerous device command (decision `adoption-capabilities`). Deletes and
+undo stay `edit`'s, as their tools are. A layout that already has such a button keeps working and can be edited;
+restoring a version the owner had is allowed. Agents buttons that only pause are outward by this class too, so
+`edit` can't add them; it can still pause through `agents_schedules`.
