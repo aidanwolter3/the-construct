@@ -1,0 +1,82 @@
+{
+  "note": "A style and a weight for the title, so a sheet's or a page's heading over a muted sentence (Title, SemiBold) is a title_meta too; with neither set it expands as before",
+  "component": {
+    "doc": "A bold title with one muted line under it (a name and its details, a heading and a sentence): Label text over Secondary text in muted_text, 2 dp apart. For a sheet's or a section's heading give the title a larger style and a weight (Title, SemiBold). For a row led by an icon use core:icon_row.",
+    "params": [
+      {
+        "name": "title",
+        "type": "text",
+        "doc": "The title (bindings allowed, such as $item.name).",
+        "required": true
+      },
+      {
+        "name": "meta",
+        "type": "text",
+        "doc": "The muted line under it (bindings allowed, such as $item.store · $item.price).",
+        "required": true
+      },
+      {
+        "name": "style",
+        "type": "text",
+        "default": "Label",
+        "doc": "The title's text style (Label; Title or Headline for a heading)."
+      },
+      {
+        "name": "weight",
+        "type": "text",
+        "default": "",
+        "doc": "The title's weight (SemiBold, Bold); empty for its style's own."
+      }
+    ],
+    "template": {
+      "type": "core://Column",
+      "spacing_dp": 2,
+      "children": [
+        {
+          "type": "core://Text",
+          "value_expr": "$arg.title",
+          "style": "$arg.style",
+          "weight": {
+            "type": "core://IfArg",
+            "arg": "weight",
+            "then": "$arg.weight"
+          }
+        },
+        {
+          "type": "core://Box",
+          "content_color": "${local://theme#muted_text}",
+          "content": {
+            "type": "core://Text",
+            "value_expr": "$arg.meta",
+            "style": "Secondary"
+          }
+        }
+      ]
+    },
+    "examples": [
+      {
+        "args": {
+          "title": "$item.name",
+          "meta": "$item.store · $item.price"
+        },
+        "note": "an item in a list: its name and where it comes from"
+      },
+      {
+        "args": {
+          "title": "All caught up",
+          "meta": "Nothing new since you last looked."
+        },
+        "note": "a short message at the end of a list"
+      },
+      {
+        "args": {
+          "title": "Pick a time",
+          "meta": "Any free hour this week works.",
+          "style": "Title",
+          "weight": "SemiBold"
+        },
+        "note": "a sheet's heading over one sentence"
+      }
+    ]
+  }
+}
