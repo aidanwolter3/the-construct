@@ -32,7 +32,8 @@ ENV RUSTUP_HOME=/usr/local/rustup \
 # The pinned Rust (rust-toolchain.toml), as the default, and cargo-nextest. rustup-init and the nextest tarball are
 # downloaded at pinned versions and checked against pinned sha256s (issue #441); rustup then checks the toolchain's
 # own downloads. To bump one: change its version and its hash (rustup publishes `rustup-init.sha256` next to the
-# binary; for nextest, `sha256sum` the release's x86_64-unknown-linux-gnu tarball).
+# binary; for nextest, `sha256sum` the release's x86_64-unknown-linux-gnu tarball). scripts/cloud_setup.sh reads
+# RUSTUP_VERSION and RUSTUP_SHA256 from these lines, so keep them as `ARG NAME=value`.
 ARG RUSTUP_VERSION=1.29.3
 ARG RUSTUP_SHA256=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55
 ARG NEXTEST_VERSION=0.9.145
