@@ -19,7 +19,8 @@ name an hour, and its proxy URLs carry no validators of their own). Chosen:
   (sizes, last use) is in memory, read from the folder on first use; a file's modification time is its last use,
   so the order survives a restart. Serving an image writes nothing to the database. The host opens each pod's
   cache (`ImageCache`, `AppState::with_image_cache`); `/v1/image`, `/web/image` and a public link's
-  `/s/<link>/image` (the owner's pod) all use it. The server-wide memory cache is gone.
+  `/s/<link>/image` (the owner's pod) all use it. The server-wide memory cache is gone: shared by every pod on a
+  server, it told a pod's user by timing what other pods had viewed; now one pod's images are never a hit for another.
 - **Fresh for 24 hours, then revalidated.** Within `CACHE_TTL` a kept image is served without asking its site.
   After it, the pod asks with `If-None-Match` / `If-Modified-Since`; a 304 keeps the copy another 24 hours, a new
   image replaces it, and while the site can't be reached the kept copy is still served.
