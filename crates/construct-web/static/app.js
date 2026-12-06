@@ -22,6 +22,12 @@ const shared = location.pathname.match(
   /^(\/s\/pub-[a-z0-9]+|\/@?[a-z][a-z0-9-]+\/[a-z0-9-]+)(?:\/([a-z0-9_-]+))?\/?$/,
 );
 
+// `?embed=1` on a public link: drawn in another site's frame (decision `public-link-embeds`), with no page
+// background or loading text; the client sizes the frame to its content.
+if (shared && new URLSearchParams(location.search).get("embed") === "1") {
+  document.documentElement.classList.add("embed");
+}
+
 async function run() {
   if (shared) {
     await init();
@@ -58,5 +64,6 @@ $("code-form").addEventListener("submit", async (e) => {
 });
 
 run().catch((e) => {
+  $("loading").classList.add("failed");
   $("loading").textContent = "Couldn't open your pod: " + e;
 });

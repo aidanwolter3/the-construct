@@ -3630,6 +3630,18 @@ impl Session {
             .unwrap_or_default())
     }
 
+    /// The viewport height that shows the top layout or screen whole
+    /// (points; [`crate::layout::Laid::fitted_height`]): an embedded
+    /// public page sizes its frame to it.
+    pub fn fitted_height(&mut self) -> Result<f32, RenderError> {
+        self.scene()?;
+        let top = &self.stack[self.top_index()];
+        Ok(top
+            .laid
+            .as_ref()
+            .map_or(self.viewport.height, |(l, _)| l.fitted_height()))
+    }
+
     fn find(&mut self, target: &Target) -> Result<Option<SemanticNode>, String> {
         let scene = self.scene().map_err(|e| e.to_string())?;
         let found = match target {

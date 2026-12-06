@@ -959,6 +959,8 @@ struct App {
     /// On a public link's page: a row's screen shows its own address
     /// (`/<handle>/<slug>/<row>`), so a visitor can copy it.
     public: Option<Public>,
+    /// The height last posted to the framing page (an embed).
+    posted_height: f32,
 }
 
 /// The app, held by one event handler at a time. The browser can run the
@@ -1139,6 +1141,10 @@ impl App {
     /// pushes one (inside the tap, so the browser keeps it), and one closed
     /// in the app (its Back arrow, Escape) goes back over its entry.
     fn sync_history(&mut self) {
+        // An embed's screens leave the framing page's history alone.
+        if self.embedded() {
+            return;
+        }
         let Ok(history) = window().history() else {
             return;
         };
@@ -1165,6 +1171,27 @@ impl App {
         let route = self.controller.session.top_route();
         protocol::public_rows::row_with_params(&p.rows, route)
             .map(|r| format!("{}/{}", p.base, r.name))
+    }
+
+    /// Drawn in another site's frame (`?embed=1`).
+    fn embedded(&self) -> bool {
+        self.public.as_ref().is_some_and(|p| p.embed)
+    }
+
+    /// An embed tells the framing page the height that shows it whole,
+    /// when it changed (a resize, an image, a screen opened or closed).
+    fn post_fitted_height(&mut self) {
+        if !self.embedded() {
+            return;
+        }
+        let Ok(h) = self.controller.session.fitted_height() else {
+            return;
+        };
+        let h = h.ceil();
+        if (h - self.posted_height).abs() >= 1.0 {
+            self.posted_height = h;
+            post_height(h);
+        }
     }
 
     /// The browser went back (or forward) to the history entry `at`: Back
@@ -1231,6 +1258,8 @@ impl App {
             log(&format!("drawing: {e}"));
             return;
         }
+        self.post_fitted_height();
+        let session = &mut self.controller.session;
         if session.scenes_built() == self.drawn {
             return;
         }
@@ -1312,6 +1341,7 @@ pub async fn start_public(base: &str, row: Option<&str>) -> Result<(), JsValue> 
     let public = Public {
         base: address.clone(),
         rows: protocol::public_rows::rows(&copy),
+        embed: remote_page().is_none() && is_embed(),
     };
     if let Some(name) = row {
         // The list is the page's first history entry, at the list's
@@ -1334,6 +1364,34 @@ pub async fn start_public(base: &str, row: Option<&str>) -> Result<(), JsValue> 
 struct Public {
     base: String,
     rows: Vec<protocol::public_rows::Row>,
+    /// Drawn in another site's frame (`?embed=1`, decision
+    /// `public-link-embeds`): the page keeps the frame's history and
+    /// scrolling alone and tells the frame's page how tall it is.
+    embed: bool,
+}
+
+/// Whether the page was asked for as an embed (`?embed=1`).
+fn is_embed() -> bool {
+    window()
+        .location()
+        .search()
+        .unwrap_or_default()
+        .trim_start_matches('?')
+        .split('&')
+        .any(|p| p == "embed=1")
+}
+
+/// Tells the page framing this one how tall its content is (points), as
+/// `{construct: "size", height}`: `/embed.js` sizes the frame to it. Only
+/// a height, so it may go to any origin.
+fn post_height(height: f32) {
+    let Ok(Some(parent)) = window().parent() else {
+        return;
+    };
+    let msg = js_sys::Object::new();
+    let _ = js_sys::Reflect::set(&msg, &"construct".into(), &"size".into());
+    let _ = js_sys::Reflect::set(&msg, &"height".into(), &JsValue::from_f64(height as f64));
+    let _ = parent.post_message(&msg, "*");
 }
 
 /// Puts a session on the page's canvas and runs it.
@@ -1403,6 +1461,7 @@ async fn mount(session: Session, public: Option<Public>) -> Result<(), JsValue> 
         links: Vec::new(),
         history_at: history_at(),
         public,
+        posted_height: 0.0,
     }));
     app.borrow_mut().resize();
     // A reload on one of this app's entries goes back to the page's own.
@@ -1559,13 +1618,19 @@ async fn mount(session: Session, public: Option<Public>) -> Result<(), JsValue> 
     listen(&canvas, "wheel", {
         let app = app.clone();
         move |e: WheelEvent| {
-            e.prevent_default();
             let (x, y) = (e.offset_x() as f32, e.offset_y() as f32);
             // Lines (Firefox) to points.
             let k = if e.delta_mode() == 1 { 40.0 } else { 1.0 };
             let Some(mut a) = lease(&app) else {
                 return;
             };
+            // An embed is as tall as its content: a wheel down it scrolls
+            // the framing page (sideways ones and a pinch stay here).
+            let sideways = e.delta_x().abs() > e.delta_y().abs();
+            if a.embedded() && !sideways && !e.ctrl_key() {
+                return;
+            }
+            e.prevent_default();
             // Over a scatter, the wheel (or a trackpad's pinch, which a
             // browser sends as a wheel with Control) zooms it.
             if e.delta_y() != 0.0

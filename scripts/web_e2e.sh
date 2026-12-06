@@ -2,7 +2,8 @@
 # Builds the web client and the server, starts the server with CONSTRUCT_WEB=1 and CONSTRUCT_PUBLIC_WEB=1 on a
 # spare port with a throwaway pod and the fake Pixelfed on another, and drives the client in Chromium: the owner's
 # pod (crates/construct-web/tests/e2e.js, which also signs in to the fake Pixelfed and rebuilds the client to see a
-# reload take the new one), a public link (public_e2e.js), and both drawn on a made-up site of another origin
+# reload take the new one), a public link (public_e2e.js), a public link framed by a page of another origin
+# (embed_e2e.js, decision `public-link-embeds`), and both drawn on a made-up site of another origin
 # (site_e2e.js, decision `site-origins`). Needs Node and Playwright, which cloud sessions have.
 # Screenshots go to <out> (default target/web-e2e). Decisions `web-client`, `public-web-links`, `web-client-cache`,
 # `web-upstream-sign-in`.
@@ -36,4 +37,5 @@ export NODE_PATH=${NODE_PATH:-$(npm root -g)}
 node crates/construct-web/tests/e2e.js "http://127.0.0.1:$port" "$code" "$out" \
   "CONSTRUCT_WEB_STAMP=e2e-$$ scripts/web_build.sh target/web >/dev/null"
 node crates/construct-web/tests/public_e2e.js "http://127.0.0.1:$port" "$key" "$out"
+node crates/construct-web/tests/embed_e2e.js "http://127.0.0.1:$port" "$key" "$(spare)" "$out"
 node crates/construct-web/tests/site_e2e.js "http://127.0.0.1:$port" "$code" "$key" "$sport" "$out"

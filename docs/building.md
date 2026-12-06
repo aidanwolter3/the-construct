@@ -258,7 +258,13 @@ admin pod: a temporary pod can't share a public page (decision [`web-on-staging`
   `new_rows: "publish"` lets a link's new rows out without one. Only rows go out without a review: once a carried layout is edited (a field it now shows, a screen it now
   opens), the page keeps its last copy until the layout is shared again with a new review. A root that draws anything but Collections data (Pixelfed, Events) is refused; a layout it reaches that
   does is left out, and so are built-in layouts (Settings, the inbox). A copy holds at most 16 layouts and 2 MiB.
-- `list_public_links` lists them; `unshare_publicly {link}` stops one at once and its copy leaves the server.
+- **Embedding**: the answer's `embed.snippet` is HTML the owner pastes into their own website or blog to show the
+  page there, in a frame as tall as its content (`<iframe src="…/s/pub-…?embed=1" data-construct-embed …>` and the
+  server's `/embed.js`; decision [`public-link-embeds`](decisions/public-link-embeds.md)). Any site may frame it
+  unless `embed_origins: ["https://blog.example"]` names the sites that may (`[]`: any again; left out, a share
+  keeps the list). No other page of the server can be framed.
+- `list_public_links` lists them (with `embed`, the snippet while the page's address is known); `unshare_publicly
+  {link}` stops one at once and its copy leaves the server.
 
 ### Calendar feeds
 

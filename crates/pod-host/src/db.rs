@@ -248,6 +248,13 @@ const MIGRATIONS: &[Step] = &[
          PRIMARY KEY (month, kind)
      ) WITHOUT ROWID;",
     ),
+    // 17 (decision `public-link-embeds`): the sites whose pages may frame a
+    // public link's page (`?embed=1`), as a JSON list of origins; none: any
+    // site's.
+    Step::sql(
+        "public_copies_embed_origins",
+        "ALTER TABLE public_copies ADD COLUMN embed_origins TEXT;",
+    ),
 ];
 
 pub(crate) fn hash_link_tokens(tx: &rusqlite::Transaction<'_>) -> rusqlite::Result<()> {

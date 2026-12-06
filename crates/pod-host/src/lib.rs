@@ -1310,6 +1310,13 @@ async fn count_responses(req: Request, next: axum::middleware::Next) -> Response
 /// that loads one of these in a browser gets nothing it could run or frame.
 async fn security_headers(State(hsts): State<bool>, mut resp: Response) -> Response {
     let h = resp.headers_mut();
+    // A page that lets others frame it (a public link's embed, decision
+    // `public-link-embeds`) says where in its CSP's `frame-ancestors`,
+    // which `X-Frame-Options` would contradict.
+    let framable = h
+        .get(header::CONTENT_SECURITY_POLICY)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|c| c.contains("frame-ancestors") && !c.contains("frame-ancestors 'none'"));
     let defaults = [
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         (header::REFERRER_POLICY, "no-referrer"),
@@ -1320,6 +1327,9 @@ async fn security_headers(State(hsts): State<bool>, mut resp: Response) -> Respo
         ),
     ];
     for (name, value) in defaults {
+        if framable && name == header::X_FRAME_OPTIONS {
+            continue;
+        }
         h.entry(name)
             .or_insert_with(|| HeaderValue::from_static(value));
     }

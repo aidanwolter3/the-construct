@@ -5,6 +5,8 @@ root opens and embeds, takes `params`, keeps only the rows each list's `where` s
 [public-links-decide-ages](public-links-decide-ages.md): a list's `older_than` is decided on the pod's clock.
 Amended by [public-links-visitor-sets](public-links-visitor-sets.md): a row field the copy's own
 `action.local.set` changes is the visitor's only for the rows and values that set reaches.
+Extended by [public-link-embeds](public-link-embeds.md): `/s/<link>?embed=1` is the page for a frame of another
+website, the only page another site may frame.
 
 Date: 2026-11-17. Related: [sharing](sharing.md), [web-client](web-client.md), [screen-sizes](screen-sizes.md),
 [collections](collections.md).

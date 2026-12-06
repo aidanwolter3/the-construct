@@ -62,11 +62,15 @@ fn public_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<PublicCopy> {
         updated_at: r.get(7)?,
         revoked_at: r.get(8)?,
         slug: r.get(9)?,
+        embed_origins: r
+            .get::<_, Option<String>>(10)?
+            .and_then(|o| serde_json::from_str(&o).ok())
+            .unwrap_or_default(),
     })
 }
 
-const PUBLIC_COLUMNS: &str =
-    "link, owner_pod, layout, rows, title, copy, created_at, updated_at, revoked_at, slug";
+const PUBLIC_COLUMNS: &str = "link, owner_pod, layout, rows, title, copy, created_at, updated_at, \
+    revoked_at, slug, embed_origins";
 
 fn err(e: rusqlite::Error) -> ShelfError {
     ShelfError::Store(e.to_string())
@@ -428,6 +432,9 @@ impl Shelf for HostShelf {
         let now = now_secs();
         let rows = serde_json::to_string(&c.rows).unwrap_or_default();
         let copy = c.copy.to_string();
+        // None: any site may frame the page.
+        let embed_origins = (!c.embed_origins.is_empty())
+            .then(|| serde_json::to_string(&c.embed_origins).unwrap_or_default());
         // The pod names a link it already has by its id (from the list) and
         // a new one by the link itself, of which only the hash is kept.
         let (id, shown) = owned_id(&tx, "public_copies", "link", &c.link, &c.owner_pod)?;
@@ -467,11 +474,23 @@ impl Shelf for HostShelf {
             }
         }
         tx.execute(
-            "INSERT INTO public_copies (link, owner_pod, layout, rows, title, copy, created_at, updated_at, slug)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, ?8)
-             ON CONFLICT(link) DO UPDATE SET title = ?5, copy = ?6, updated_at = ?7, rows = ?4, slug = ?8
+            "INSERT INTO public_copies (link, owner_pod, layout, rows, title, copy, created_at, updated_at,
+                 slug, embed_origins)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, ?8, ?9)
+             ON CONFLICT(link) DO UPDATE SET title = ?5, copy = ?6, updated_at = ?7, rows = ?4, slug = ?8,
+                 embed_origins = ?9
              WHERE owner_pod = ?2 AND revoked_at IS NULL",
-            params![c.link, c.owner_pod, c.layout, rows, c.title, copy, now, c.slug],
+            params![
+                c.link,
+                c.owner_pod,
+                c.layout,
+                rows,
+                c.title,
+                copy,
+                now,
+                c.slug,
+                embed_origins
+            ],
         )
         .map_err(err)?;
         let stored = tx
@@ -719,6 +738,7 @@ mod tests {
             title: "Recipes".into(),
             copy: json!({ "title": "Recipes", "node": { "type": "core://Text", "value_expr": text } }),
             slug: None,
+            embed_origins: Vec::new(),
             created_at: 0,
             updated_at: 0,
             revoked_at: None,
@@ -769,6 +789,7 @@ mod tests {
             title: "Recipes".into(),
             copy: json!({ "title": "Recipes" }),
             slug: None,
+            embed_origins: Vec::new(),
             created_at: 0,
             updated_at: 0,
             revoked_at: None,
@@ -867,6 +888,7 @@ mod tests {
             title: "Meals".into(),
             copy: json!({ "title": "Meals" }),
             slug: Some(slug.into()),
+            embed_origins: Vec::new(),
             created_at: 0,
             updated_at: 0,
             revoked_at: None,
@@ -898,6 +920,7 @@ mod tests {
             title: "T".into(),
             copy: json!({"node": {}}),
             slug: slug.map(str::to_owned),
+            embed_origins: Vec::new(),
             created_at: 0,
             updated_at: 0,
             revoked_at: None,

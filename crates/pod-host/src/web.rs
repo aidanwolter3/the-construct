@@ -46,10 +46,33 @@ pub const CLIENT_HEADER: &str = "x-construct-client";
 pub const CLIENT_WEB: &str = "web";
 
 /// The page's policy: its own scripts (and WebAssembly), nothing inline,
-/// nothing from elsewhere.
+/// nothing from elsewhere, and no other page may frame it.
 const PAGE_CSP: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; \
     style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; \
     base-uri 'none'; form-action 'self'";
+
+/// A public link's page as an embed (`?embed=1`, decision
+/// `public-link-embeds`): the page's policy, but framed by any site's page
+/// or, when the owner named some, only theirs.
+fn embed_csp(origins: &[String]) -> HeaderValue {
+    let ancestors = if origins.is_empty() {
+        "*".to_owned()
+    } else {
+        origins.join(" ")
+    };
+    let csp = PAGE_CSP.replace(
+        "frame-ancestors 'none'",
+        &format!("frame-ancestors {ancestors}"),
+    );
+    // The origins were checked when shared; one that isn't a header's text
+    // frames nowhere.
+    HeaderValue::from_str(&csp).unwrap_or(HeaderValue::from_static(PAGE_CSP))
+}
+
+/// Whether a request's query asks for the embed (`embed=1`).
+fn wants_embed(query: Option<&str>) -> bool {
+    query.is_some_and(|q| q.split('&').any(|p| p == "embed=1"))
+}
 
 /// `CONSTRUCT_WEB=1`: the web client is served from `dir`
 /// (`CONSTRUCT_WEB_DIR`, default `target/web`).
@@ -91,6 +114,8 @@ pub(crate) fn public_routes() -> Router<Arc<Host>> {
         .route("/s/{link}", get(public_page))
         .route("/s/{link}/view", get(public_view))
         .route("/s/{link}/image", get(public_image))
+        // The script another site's page loads to size its embeds.
+        .route("/embed.js", get(embed_script))
         // Links sent before the short path lost its `@`: the page moves to
         // the new address; a page already open still reads its copy.
         .route("/@{handle}/{slug}", get(short_variant))
@@ -147,15 +172,16 @@ pub(crate) async fn short_path(
     }
     let lower = lower_h == handle && lower_s == slug;
     let named = Named::Short(lower_h.clone(), lower_s.clone());
+    let embed = wants_embed(uri.query());
     Some(match rest {
-        None if lower => page_of(host.clone(), named, headers.clone()).await,
+        None if lower => page_of(host.clone(), named, headers.clone(), embed).await,
         None | Some("") => moved(format!("/{lower_h}/{lower_s}")),
         Some("view") if lower => view_of(host.clone(), named).await,
         Some("image") if lower => {
             image_of(host.clone(), named, uri.query().map(str::to_owned)).await
         }
         Some(row) if lower && protocol::public_rows::is_row_name(row) => {
-            row_page(host.clone(), named, Some(row), headers.clone()).await
+            row_page(host.clone(), named, Some(row), headers.clone(), embed).await
         }
         Some(_) => return None,
     })
@@ -304,16 +330,31 @@ fn escape_html(s: &str) -> String {
 
 /// `GET /s/<link>`: the web client's page for a visitor, titled with the
 /// copy's title (a chat app's link preview shows it).
+/// With `?embed=1` the same page for another site's frame (decision
+/// `public-link-embeds`).
 async fn public_page(
     State(host): State<Arc<Host>>,
     Path(link): Path<String>,
+    RawQuery(q): RawQuery,
     headers: HeaderMap,
 ) -> Response {
-    page_of(host, Named::Link(link), headers).await
+    page_of(host, Named::Link(link), headers, wants_embed(q.as_deref())).await
 }
 
-async fn page_of(host: Arc<Host>, named: Named, headers: HeaderMap) -> Response {
-    row_page(host, named, None, headers).await
+async fn page_of(host: Arc<Host>, named: Named, headers: HeaderMap, embed: bool) -> Response {
+    row_page(host, named, None, headers, embed).await
+}
+
+/// `GET /embed.js`: the script a site's page loads beside its embeds of
+/// public links; it sizes each frame to the height its page posts.
+async fn embed_script(State(host): State<Arc<Host>>, headers: HeaderMap) -> Response {
+    match dir(&host) {
+        Some(d) => match file(d, "embed.js").await {
+            Some((b, k)) => served(b, k, Cache::Revalidate, &headers),
+            None => not_found(),
+        },
+        None => not_found(),
+    }
 }
 
 /// The page, opening one row's screen when `row` names one (decision
@@ -325,6 +366,7 @@ async fn row_page(
     named: Named,
     row: Option<&str>,
     headers: HeaderMap,
+    embed: bool,
 ) -> Response {
     let (Some(d), Some(c)) = (dir(&host), public_copy(&host, named).await) else {
         return not_found();
@@ -344,7 +386,12 @@ async fn row_page(
              <meta name=\"robots\" content=\"noindex\">"
         ),
     );
-    served(page.into_bytes(), kind, Cache::Revalidate, &headers)
+    let mut r = served(page.into_bytes(), kind, Cache::Revalidate, &headers);
+    if embed {
+        r.headers_mut()
+            .insert(header::CONTENT_SECURITY_POLICY, embed_csp(&c.embed_origins));
+    }
+    r
 }
 
 /// `GET /s/<link>/view`: the copy a visitor's page draws, unchanged

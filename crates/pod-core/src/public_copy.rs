@@ -84,6 +84,10 @@ pub struct PublicCopy {
     pub copy: Value,
     /// A chosen short path, `/<owner's handle>/<slug>`.
     pub slug: Option<String>,
+    /// The sites (origins, `https://blog.example`) whose pages may frame the
+    /// page as an embed (`?embed=1`, decision `public-link-embeds`); none:
+    /// any site's.
+    pub embed_origins: Vec<String>,
     pub created_at: i64,
     pub updated_at: i64,
     pub revoked_at: Option<i64>,
@@ -1559,7 +1563,88 @@ fn answer(c: &PublicCopy, base: Option<&str>, handle: Option<&str>) -> Value {
         out["slug"] = json!(s);
         out["short_url"] = json!(url(format!("/{h}/{s}")));
     }
+    // An embed (decision `public-link-embeds`): the page in a frame of
+    // another site, sized to its content by the server's /embed.js.
+    if c.revoked_at.is_none() {
+        let mut embed = json!({ "origins": if c.embed_origins.is_empty() {
+            json!("any")
+        } else {
+            json!(c.embed_origins)
+        } });
+        match out["url"].as_str().or(out["short_url"].as_str()) {
+            Some(page) => {
+                embed["snippet"] = json!(embed_snippet(page, &url("/embed.js".into()), &c.title));
+            }
+            None => {
+                embed["snippet_note"] = json!(
+                    "the snippet frames the page's url: it was given when the link was made (add ?embed=1 to it), or give the link a slug"
+                );
+            }
+        }
+        out["embed"] = embed;
+    }
     out
+}
+
+/// The HTML an owner pastes into their site to show the page there: a frame
+/// of `page` with `?embed=1`, and the script that sizes it.
+pub fn embed_snippet(page: &str, script: &str, title: &str) -> String {
+    let attr = |s: &str| {
+        s.replace('&', "&amp;")
+            .replace('"', "&quot;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+    };
+    format!(
+        "<iframe src=\"{}?embed=1\" title=\"{}\" data-construct-embed loading=\"lazy\" \
+         style=\"width:100%;border:0\"></iframe><script src=\"{}\" async></script>",
+        attr(page),
+        attr(title),
+        attr(script)
+    )
+}
+
+/// Most sites one link may name in `embed_origins`.
+pub const MAX_EMBED_ORIGINS: usize = 10;
+
+/// `embed_origins`: a list of sites' origins (`https://blog.example`,
+/// `http://localhost:4000`), each as the browser names it; `[]`: any site.
+pub fn embed_origins_of(v: &Value) -> Result<Vec<String>, Value> {
+    let bad = |why: String| refuse("invalid_embed_origins", why);
+    let Some(list) = v.as_array() else {
+        return Err(bad(
+            "embed_origins: a list of origins (https://blog.example); [] lets any site".into(),
+        ));
+    };
+    if list.len() > MAX_EMBED_ORIGINS {
+        return Err(bad(format!(
+            "embed_origins: at most {MAX_EMBED_ORIGINS} origins"
+        )));
+    }
+    let mut out = BTreeSet::new();
+    for o in list {
+        let s = o.as_str().unwrap_or("");
+        out.insert(embed_origin(s).ok_or_else(|| {
+            bad(format!(
+                "{s:?} isn't an origin: https://<host>[:<port>], with no path"
+            ))
+        })?);
+    }
+    Ok(out.into_iter().collect())
+}
+
+/// An origin as a page's CSP names it (`https://blog.example`), or `None`
+/// when `s` is anything else (a path, a query, credentials, another scheme).
+fn embed_origin(s: &str) -> Option<String> {
+    let u = reqwest::Url::parse(s.trim()).ok()?;
+    let plain = matches!(u.scheme(), "https" | "http")
+        && u.host_str().is_some_and(|h| !h.is_empty())
+        && u.username().is_empty()
+        && u.password().is_none()
+        && u.path() == "/"
+        && u.query().is_none()
+        && u.fragment().is_none();
+    plain.then(|| u.origin().ascii_serialization())
 }
 
 /// Whether `s` may be a chosen short path (`/<handle>/<slug>`): 1 to 48
@@ -1576,7 +1661,7 @@ pub fn is_slug(s: &str) -> bool {
 pub fn tool_specs() -> Vec<Value> {
     vec![
         json!({ "name": "share_publicly",
-            "description": "Make a page anyone can open in a browser, without a pod: a copy of one of the pod's layouts, the layouts it opens and embeds (a list's rows push their screen: those come too, each with the rows it shows for each row), and only the rows they show, read-only (decisions public-web-links, public-links-share-the-closure). Without confirm nothing is shared: the answer is a review of everything a visitor would read (every text and value, every URL, per layout) and what was taken out (buttons that write, links to layouts not carried, screens); show it to the user and ask before confirming. With confirm (the review_id) it goes out and answers the page's url. It carries only rows and fields the owner's screen shows: a row or field under a condition that is false for it (core://Conditional, an embed's show_when) or can't be decided (a Conditional's date test) stays out; a list's age (older_than) is decided on the pod's clock as the copy is made (decision public-links-decide-ages). The copy is refreshed when the data changes: edits and removals of its rows go out, but new rows wait until it is shared again (a new review), unless new_rows is \"publish\"; say so. An edit to its layouts holds the page at its last copy until it is shared again (a new review). params draws a screen that reads $route.<name> (a recipe screen: {\"id\": \"<meal id>\"}); item draws the layout with that row as $item; rows limits the root's lists to some rows; leave_out keeps layouts out (their links go). slug also answers it at /<handle>/<slug> (the pod needs a handle: set_handle). Sharing the same layout, rows, item and params again updates the same link.",
+            "description": "Make a page anyone can open in a browser, without a pod: a copy of one of the pod's layouts, the layouts it opens and embeds (a list's rows push their screen: those come too, each with the rows it shows for each row), and only the rows they show, read-only (decisions public-web-links, public-links-share-the-closure). Without confirm nothing is shared: the answer is a review of everything a visitor would read (every text and value, every URL, per layout) and what was taken out (buttons that write, links to layouts not carried, screens); show it to the user and ask before confirming. With confirm (the review_id) it goes out and answers the page's url. It carries only rows and fields the owner's screen shows: a row or field under a condition that is false for it (core://Conditional, an embed's show_when) or can't be decided (a Conditional's date test) stays out; a list's age (older_than) is decided on the pod's clock as the copy is made (decision public-links-decide-ages). The copy is refreshed when the data changes: edits and removals of its rows go out, but new rows wait until it is shared again (a new review), unless new_rows is \"publish\"; say so. An edit to its layouts holds the page at its last copy until it is shared again (a new review). params draws a screen that reads $route.<name> (a recipe screen: {\"id\": \"<meal id>\"}); item draws the layout with that row as $item; rows limits the root's lists to some rows; leave_out keeps layouts out (their links go). slug also answers it at /<handle>/<slug> (the pod needs a handle: set_handle). The answer's embed.snippet is HTML the owner pastes into their own website to show the page there, sized to its content (decision public-link-embeds); embed_origins limits which sites may frame it (default: any site; [] lets any site again; it is kept when sharing again without it). Sharing the same layout, rows, item and params again updates the same link.",
             "inputSchema": { "type": "object", "properties": {
                 "layout": { "type": "string", "description": "A layout id: home or a c-... id from list_layouts" },
                 "params": { "type": "object", "description": "{name: value} for $route.<name> of the layout (as render_layout_preview)" },
@@ -1584,11 +1669,12 @@ pub fn tool_specs() -> Vec<Value> {
                 "item": { "type": "string", "description": "A row (entity URI) the layout draws as $item" },
                 "leave_out": { "type": "array", "items": { "type": "string" }, "description": "Layout ids the copy doesn't carry (the review lists the ones it does)" },
                 "slug": { "type": "string", "description": "A short path: /<handle>/<slug> (lowercase letters, digits, -)" },
+                "embed_origins": { "type": "array", "items": { "type": "string" }, "description": "Only these sites may embed the page (origins: https://blog.example); [] lets any site; left out: kept as it was (any site for a new link)" },
                 "new_rows": { "type": "string", "enum": ["hold", "publish"], "description": "When the data changes, rows the review didn't show: hold (the default) waits for the next share; publish lets them out without a review" },
                 "confirm": { "type": "string", "description": "The review_id of the review the user approved" } },
                 "required": ["layout"] } }),
         json!({ "name": "list_public_links",
-            "description": "The pod's public links (share_publicly): each link's url (and short_url), layout, params, rows, when it was last copied, and new_rows_waiting (rows held for a review: share it again to let them out); revoked ones too.",
+            "description": "The pod's public links (share_publicly): each link's url (and short_url), layout, params, rows, when it was last copied, new_rows_waiting (rows held for a review: share it again to let them out), and embed (the HTML snippet that shows the page in another website, while its address is known, and the sites allowed to frame it); revoked ones too.",
             "inputSchema": { "type": "object", "properties": {} } }),
         json!({ "name": "unshare_publicly",
             "description": "Revoke a public link: the page stops working at once and its copy leaves the server.",
@@ -1738,6 +1824,10 @@ async fn share(
             ));
         }
     }
+    let embed_origins = match &args["embed_origins"] {
+        Value::Null => None,
+        v => Some(embed_origins_of(v)?),
+    };
     let made = make(pod, &ask).await?;
     let id = review_id(&made.copy, &ask, slug);
     if args["confirm"].as_str() != Some(id.as_str()) {
@@ -1829,6 +1919,9 @@ async fn share(
             slug: slug
                 .map(str::to_owned)
                 .or_else(|| existing.and_then(|c| c.slug.clone())),
+            embed_origins: embed_origins
+                .or_else(|| existing.map(|c| c.embed_origins.clone()))
+                .unwrap_or_default(),
             created_at: 0,
             updated_at: 0,
             revoked_at: None,
