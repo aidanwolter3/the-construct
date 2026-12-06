@@ -217,7 +217,8 @@ async function tool(name, args) {
 
   // A visitor's own tap (`action.local.set`) survives a reload, in their browser only (decision
   // `public-visitor-values`): a lesson marked read keeps its "Done" after a reload; another browser shows none.
-  await tool('define_collection', { name: 'lessons', fields: [{ name: 'title', type: 'text' }] });
+  await tool('define_collection', { name: 'lessons', fields: [{ name: 'title', type: 'text' },
+    { name: 'read', type: 'bool', default: false }] });
   for (const title of ['Layouts', 'Sharing']) await tool('add_row', { collection: 'lessons', values: { title } });
   const lessons = await tool('create_layout', { title: 'Lessons', feeds: [['collections', 'lessons']], layout: {
     type: 'core://Page', id: 'lessons', title: 'Lessons', root: { type: 'core://Column', children: [
