@@ -2007,6 +2007,154 @@ mod web {
         assert_eq!(after.status(), StatusCode::NOT_FOUND);
     }
 
+    /// Decision `public-link-embeds`: `?embed=1` is the only page another
+    /// site may frame (any site's, or only the owner's), the answer carries
+    /// the snippet, and `/embed.js` is served beside it.
+    #[tokio::test]
+    async fn a_public_link_embeds_in_other_sites_and_nothing_else_does() {
+        let files = tempfile::tempdir().unwrap();
+        std::fs::write(
+            files.path().join("index.html"),
+            "<title>The Construct</title>",
+        )
+        .unwrap();
+        std::fs::write(files.path().join("embed.js"), "// sizes embeds").unwrap();
+        let env = env_with(HostConfig {
+            web: Some(WebConfig {
+                dir: files.path().to_owned(),
+            }),
+            public_web: true,
+            ..HostConfig::default()
+        })
+        .await;
+        env.create("cook").await;
+        let key = mcp_key(&env, "cook").await;
+        tool(
+            &env,
+            &key,
+            "define_collection",
+            json!({ "name": "recipes", "fields": [
+            { "name": "title", "type": "text" } ] }),
+        )
+        .await;
+        tool(
+            &env,
+            &key,
+            "add_row",
+            json!({ "collection": "recipes",
+            "values": { "title": "Lentil soup" } }),
+        )
+        .await;
+        let made = tool(
+            &env,
+            &key,
+            "create_layout",
+            json!({ "title": "Recipes",
+            "feeds": [["collections", "recipes"]],
+            "layout": { "type": "core://Page", "id": "recipes", "title": "Recipes", "root":
+              { "type": "core://List", "query_key": "collection:recipes", "item_template":
+                { "type": "core://Text", "style": "Body", "value_expr": "$item.title" } } } }),
+        )
+        .await;
+        let layout = made["id"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{made}"))
+            .to_owned();
+        let share = |extra: Value| {
+            let (env, key, layout) = (&env, &key, layout.clone());
+            async move {
+                let mut args = json!({ "layout": layout });
+                for (k, v) in extra.as_object().unwrap() {
+                    args[k] = v.clone();
+                }
+                let review = tool(env, key, "share_publicly", args.clone()).await;
+                if review.get("error").is_some() {
+                    return review;
+                }
+                args["confirm"] = review["review_id"].clone();
+                tool(env, key, "share_publicly", args).await
+            }
+        };
+        let shared = share(json!({})).await;
+        let link = shared["link"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{shared}"))
+            .to_owned();
+        let snippet = shared["embed"]["snippet"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{shared}"));
+        assert!(
+            snippet.contains(&format!("/s/{link}?embed=1\""))
+                && snippet.contains("data-construct-embed")
+                && snippet.contains("/embed.js\""),
+            "{snippet}"
+        );
+        assert_eq!(shared["embed"]["origins"], "any", "{shared}");
+
+        let headers = |path: String| {
+            let url = env.url(&path);
+            async move {
+                let r = client().get(url).send().await.unwrap();
+                assert_eq!(r.status(), StatusCode::OK, "{path}");
+                let h = r.headers();
+                let csp = h["content-security-policy"].to_str().unwrap().to_owned();
+                (
+                    csp,
+                    h.get("x-frame-options")
+                        .map(|v| v.to_str().unwrap().to_owned()),
+                )
+            }
+        };
+        // The page and the owner's app refuse every frame.
+        for path in [format!("/s/{link}"), "/web".to_owned()] {
+            let (csp, xfo) = headers(path.clone()).await;
+            assert!(csp.contains("frame-ancestors 'none'"), "{path}: {csp}");
+            assert_eq!(xfo.as_deref(), Some("DENY"), "{path}");
+        }
+        // The embed, any site's frame.
+        let (csp, xfo) = headers(format!("/s/{link}?embed=1")).await;
+        assert!(csp.contains("frame-ancestors *;"), "{csp}");
+        assert!(
+            csp.contains("script-src 'self' 'wasm-unsafe-eval'"),
+            "{csp}"
+        );
+        assert_eq!(xfo, None);
+
+        // Only the owner's site, kept when shared again without a list.
+        let bad = share(json!({ "embed_origins": ["https://blog.example/recipes"] })).await;
+        assert_eq!(bad["error"], "invalid_embed_origins", "{bad}");
+        let only =
+            share(json!({ "embed_origins": ["https://Blog.example/", "http://localhost:4000"] }))
+                .await;
+        assert_eq!(
+            only["embed"]["origins"],
+            json!(["http://localhost:4000", "https://blog.example"]),
+            "{only}"
+        );
+        let again = share(json!({})).await;
+        assert!(again.get("error").is_none(), "{again}");
+        let (csp, _) = headers(format!("/s/{link}?embed=1")).await;
+        assert!(
+            csp.contains("frame-ancestors http://localhost:4000 https://blog.example;"),
+            "{csp}"
+        );
+        let (csp, _) = headers(format!("/s/{link}")).await;
+        assert!(csp.contains("frame-ancestors 'none'"), "{csp}");
+        // [] lets any site again.
+        share(json!({ "embed_origins": [] })).await;
+        let (csp, _) = headers(format!("/s/{link}?embed=1")).await;
+        assert!(csp.contains("frame-ancestors *;"), "{csp}");
+
+        let script = client().get(env.url("/embed.js")).send().await.unwrap();
+        assert_eq!(script.status(), StatusCode::OK);
+        assert!(
+            script.headers()["content-type"]
+                .to_str()
+                .unwrap()
+                .starts_with("text/javascript")
+        );
+    }
+
     /// A public link of a collection's sites carries each site's alerts
     /// (`collection:<c>:alerts`, filtered by `filler_id`), and follows
     /// alert edits as it follows rows.
