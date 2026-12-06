@@ -1,0 +1,90 @@
+{
+  "note": "First version: the card-coloured row that layouts drew by hand for each item of a grouped list whose content was their own (a food list, an event list)",
+  "component": {
+    "doc": "A row of a grouped list with content of your own: on the card colour, padded 11 dp across and 12 dp down like core:item_row, its children on one centred row, spacing apart. For a title with a muted line, a leading icon and a › use core:item_row; this is for anything else (a name and a pill, a column of details and a ›). Use it as a core://List's item_template inside core:grouped_list, wrapped in core://Tappable to open something.",
+    "params": [
+      {
+        "name": "spacing",
+        "type": "number",
+        "default": 12,
+        "doc": "Space between the children in dp."
+      },
+      {
+        "name": "background",
+        "type": "text",
+        "default": "${local://theme#card}",
+        "doc": "What it draws on (a highlight for a selected row)."
+      }
+    ],
+    "children": true,
+    "template": {
+      "type": "core://Box",
+      "background": "$arg.background",
+      "content": {
+        "type": "core://Row",
+        "align": "Center",
+        "spacing_dp": "$arg.spacing",
+        "padding_h_dp": 11,
+        "padding_v_dp": 12,
+        "children": [
+          {
+            "type": "core://Children"
+          }
+        ]
+      }
+    },
+    "examples": [
+      {
+        "args": {
+          "spacing": 14
+        },
+        "children": [
+          {
+            "type": "core://Text",
+            "value_expr": "Olive oil",
+            "style": "Label"
+          },
+          {
+            "type": "core://Spacer"
+          },
+          {
+            "type": "core://Use",
+            "component": "core:pill",
+            "args": {
+              "text": "Staple"
+            }
+          }
+        ],
+        "note": "a name with a pill at the end"
+      },
+      {
+        "args": {},
+        "children": [
+          {
+            "type": "core://Box",
+            "fill": true,
+            "align": "Start",
+            "content": {
+              "type": "core://Use",
+              "component": "core:title_meta",
+              "args": {
+                "title": "Harbour Lights Festival",
+                "meta": "Sat 14 Jun, Pier Square"
+              }
+            }
+          },
+          {
+            "type": "core://Box",
+            "content_color": "${local://theme#muted_text}",
+            "content": {
+              "type": "core://Text",
+              "value_expr": "›",
+              "style": "Title"
+            }
+          }
+        ],
+        "note": "an event's details filling the row, then a ›"
+      }
+    ]
+  }
+}
