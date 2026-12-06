@@ -125,6 +125,10 @@ when none is given), a workspace, a model (empty: the sandbox's default), a max 
   and never a second run.
 - **Missed:** an occurrence not sent within 2 hours of its time (the pod or the runner was down) is skipped as
   `missed`, and a "Missed: <name>" warning says so. A refused one (400, 404, 409) is `refused` and warns too.
+- **Held** (decision [`agents-sandbox-trouble`](decisions/agents-sandbox-trouble.md)): while a sandbox is in trouble
+  only its owner can fix (below), a time due there is skipped as `held` instead of sent, since it would fail the
+  same way. One time there is let through when the newest failure is over 3 hours old and no run there is already on
+  its way, to see whether it was fixed; **Run now** (and **Try again**) always sends.
 - **Daylight saving:** a local time the clocks skip runs at the first instant after the gap; one they repeat runs
   once, at the first of the two.
 - **Pause** drops what waits to be sent (after the pause is saved; and the timer checks each time is still on just
@@ -145,8 +149,37 @@ when none is given), a workspace, a model (empty: the sandbox's default), a max 
   create | update | delete | pause | pause_all | resume | run, …}` does the same for Claude.
 - The `schedules` feed (`agents://schedules/<name>`) has the definition, `next_run_text` (e.g. "in 3 h · Sun 03:52",
   in the schedule's zone), and the last run's state and outcome (`last_status_text` e.g. Waiting on CI, Done,
-  Missed), from its newest occurrence and the run that answered it, or the last run that continues that one
+  Missed, Held), from its newest occurrence and the run that answered it, or the last run that continues that one
   (Reopen or Continue).
+
+### Trouble only the owner can fix
+
+Some failures repeat on every run until the owner acts, so the pod says them once per sandbox instead of once per run
+(decision [`agents-sandbox-trouble`](decisions/agents-sandbox-trouble.md), `src/trouble.rs`):
+
+- **Sign-in:** Claude's sign-in on the sandbox was refused (the run stops with `authentication_failed`, an expired
+  OAuth token, "please run /login", an invalid API key and the like). A non-sandboxed Sprite runs Claude Code on the
+  owner's own Claude login, which can expire or be revoked.
+- **Limit:** a usage or spend limit was reached (an API workspace's spend limit, a plan's usage limit, a low credit
+  balance).
+
+Only a run that went wrong is read: it stopped and waits for you, or ended failed, blocked, lost, didn't start,
+timed out or expired; its `needs_you_text`, `error` and report are matched. On each workspace, the runs of the last 7
+days are walked newest first: failures of these kinds make a streak, and the newest run that got as far as Claude
+working (working, waiting for you for another reason, or ended reported or timed out) ends it, so the trouble clears
+on its own once a run gets through.
+
+While trouble stands: `agents:status` has `trouble` true, `trouble_text` ("Claude isn't signed in on personal",
+"anticipate-sense hit a usage limit", with "(and 1 more)" for other sandboxes), `trouble_detail`, `trouble_steps`
+(what to do), `trouble_count` (the failed runs), `trouble_sandbox`, `trouble_schedule` (a schedule one of them ran
+for) and `can_try_again` (false while a run there is on its way), and `color` is red. The runs it covers leave
+`needs_you_count` (answering them wouldn't help) and send no "Needs you" or warning of their own; one "Runner
+warnings" notification per streak carries the title, detail and steps. Its schedules are held (above).
+
+**Signing Claude in again on a Sprite** (the steps `trouble_steps` gives, for sandbox `personal`): on a computer with
+the `sprite` CLI, run `sprite console -s personal`, then `claude auth login`, open the link it prints, approve, paste
+the code back, check with `claude auth status --text` that it names your account, and `exit`. Then **Try again**
+in Agents runs the schedule now.
 
 Schedule definitions were files in the runner's repository before CAP v3; they move to the pod at cutover (see the
 decision). A schedule's prompt runs unattended with its workspace's access, so only a signed-in pod session or the
@@ -164,7 +197,8 @@ form, and Sign out (asks first). A run's card shows its status (Parked, Stalled,
 Parked, Stalled or Restarting means, the attempt, a warning when the report disagrees with GitHub, **Open in
 Claude**, **Pull request**, **Deploy run**, **Stop** (on active runs, asks first), **Mark reviewed** on a run that
 needs review, **Continue** on a run that timed out, a **Follow up** form (Reopen) on an ended run, and its log.
-Schedules have **Pause background agents** above them while any is on (asks first; pauses every one), **Run
+Under the summary, a sandbox in trouble only you can fix shows a red banner (what happened, the steps, and **Try
+again**, which runs `trouble_schedule` now). Schedules have **Pause background agents** above them while any is on (asks first; pauses every one), **Run
 now**, **Pause** (asks first), **Resume** and **Edit** (a screen with the schedule, an editor
 whose fields show the current values and keep them when left blank, and **Delete schedule**, which asks first), and
 a **New schedule** form. Sandboxes show why one is degraded, suspended or down, its preflight, slots and a
@@ -183,7 +217,7 @@ is signed in:
 |---|---|---|
 | `needs_you` "Needs you" | high | a run starts waiting for you (`needs_you` or `parked`, once per wait: parking is the same wait); a review still waiting after 24 h (inbox only, no push) |
 | `sessions` "Finished runs" | default | a run's outcome turns `done` (what it did and its pull request); a run ends needing your review |
-| `warnings` "Runner warnings" | high | a run ends lost, didn't start, timed out or expired, or its outcome fails; a sandbox goes down or fails its disk a second time in 7 days; a schedule's run is missed or refused; a security check turns to warn; a background agent's credential is refused 3 times in an hour ("Refused: <name>", once a day) |
+| `warnings` "Runner warnings" | high | a run ends lost, didn't start, timed out or expired, or its outcome fails; a sandbox goes down or fails its disk a second time in 7 days; a schedule's run is missed or refused; a security check turns to warn; a background agent's credential is refused 3 times in an hour ("Refused: <name>", once a day); a sandbox isn't signed in to Claude or hit a limit (once per streak, in place of its runs' own notifications) |
 
 They come from the **events**, replayed ones included: a run that started and ended while the pod couldn't reach
 the runner still notifies when the log is replayed. A wait that was answered within the same batch of events (a

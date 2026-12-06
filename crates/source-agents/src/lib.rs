@@ -36,6 +36,7 @@ pub mod schedules;
 pub mod state;
 pub mod tasks;
 pub mod text;
+pub mod trouble;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -260,13 +261,40 @@ pub const MANIFEST: SourceManifest = SourceManifest {
                     "e.g. 1 working · 1 needs you · 2 queued, or Nothing running",
                 ),
                 ("working_count", "runs starting or working"),
-                ("needs_you_count", "runs waiting for you"),
+                (
+                    "needs_you_count",
+                    "runs waiting for you (not those stopped by a sandbox's trouble)",
+                ),
                 ("queued_count", "runs waiting for a slot"),
                 (
                     "can_pause_all",
                     "true while any schedule is on: Pause background agents (pause_all) shows",
                 ),
-                ("color", "#RRGGBB for the summary"),
+                (
+                    "color",
+                    "#RRGGBB for the summary (red while trouble stands)",
+                ),
+                (
+                    "trouble",
+                    "true while a sandbox is in trouble only you can fix: Claude isn't signed in there, \
+                     or a usage or spend limit was reached (decision agents-sandbox-trouble)",
+                ),
+                (
+                    "trouble_text",
+                    "the banner's heading, e.g. Claude isn't signed in on personal",
+                ),
+                ("trouble_detail", "what happened and what waits"),
+                ("trouble_steps", "what to do, step by step"),
+                ("trouble_count", "the runs that failed this way"),
+                ("trouble_sandbox", "the sandbox in trouble"),
+                (
+                    "trouble_schedule",
+                    "a schedule one of those runs was for: Try again runs it now (/v1/agents/schedules/run)",
+                ),
+                (
+                    "can_try_again",
+                    "true while Try again can run trouble_schedule (false while a run there is on its way)",
+                ),
                 (
                     "updated_text",
                     "when the runner last answered, e.g. 2 min ago",
@@ -467,7 +495,7 @@ pub const MANIFEST: SourceManifest = SourceManifest {
                     "last_status",
                     "the last run's state or outcome, e.g. done or pending, or missed, refused or sending",
                 ),
-                ("last_status_text", "e.g. Done, Waiting on CI, Missed"),
+                ("last_status_text", "e.g. Done, Waiting on CI, Missed, Held"),
                 ("last_status_color", "#RRGGBB"),
                 ("last_summary", "what the last run did"),
                 ("last_error", "why the last run ended badly"),

@@ -159,11 +159,16 @@ pub fn status(st: Option<&(State, Health)>, host: &str, now_ms: i64) -> EntityRe
             "status_text": "Not signed in to an agent runner",
             "summary_text": "", "working_count": 0, "needs_you_count": 0, "queued_count": 0,
             "waiting_count": 0, "color": GRAY, "updated_text": "",
+            "trouble": false, "trouble_text": "", "trouble_detail": "", "trouble_steps": "",
+            "trouble_count": 0, "trouble_sandbox": "", "trouble_schedule": "",
+            "can_try_again": false,
         }));
     };
     let count = |f: &dyn Fn(&Run) -> bool| st.runs.values().filter(|r| f(r)).count();
     let working = count(&running);
-    let needs = count(&Run::waits_for_you);
+    // A run stopped by its sandbox's sign-in or a limit is in the trouble
+    // banner: answering it wouldn't help.
+    let needs = count(&|r| r.waits_for_you() && crate::trouble::kind_of(r).is_none());
     let queued = count(&|r| r.state == state::QUEUED);
     let waiting = count(&|r| !r.is_active() && r.outcome_state() == state::OUTCOME_PENDING);
     let mut parts = Vec::new();
@@ -204,7 +209,22 @@ pub fn status(st: Option<&(State, Health)>, host: &str, now_ms: i64) -> EntityRe
             }
         )
     };
+    let troubles = crate::trouble::find(st, now_ms);
+    let first = troubles.first();
+    let mut trouble_text = first.map(|t| t.title()).unwrap_or_default();
+    if troubles.len() > 1 {
+        trouble_text.push_str(&format!(" (and {} more)", troubles.len() - 1));
+    }
     record(json!({
+        "trouble": first.is_some(),
+        "trouble_text": trouble_text,
+        "trouble_detail": first.map(|t| t.detail()).unwrap_or_default(),
+        "trouble_steps": first.map(|t| t.steps()).unwrap_or_default(),
+        "trouble_count": troubles.iter().map(|t| t.runs.len()).sum::<usize>(),
+        "trouble_sandbox": first.map_or("", |t| t.sandbox.as_str()),
+        // Set by `sessions` from the pod's schedules.
+        "trouble_schedule": "",
+        "can_try_again": false,
         "signed_in": true,
         "connected": h.connected,
         "stale": !h.connected,
@@ -215,7 +235,7 @@ pub fn status(st: Option<&(State, Health)>, host: &str, now_ms: i64) -> EntityRe
         "needs_you_count": needs,
         "queued_count": queued,
         "waiting_count": waiting,
-        "color": if !h.connected { GRAY } else if needs > 0 { ORANGE } else if working > 0 { BLUE } else { GREEN },
+        "color": if !h.connected { GRAY } else if first.is_some() { RED } else if needs > 0 { ORANGE } else if working > 0 { BLUE } else { GREEN },
         "updated_text": updated,
     }))
 }
@@ -240,7 +260,14 @@ pub fn session(r: &Run, schedule: &str, continued_by: &str, now_ms: i64) -> Enti
     } else {
         String::new()
     };
+    let trouble = crate::trouble::kind_of(r);
     let explain = match r.state.as_str() {
+        _ if active && trouble == Some(crate::trouble::Kind::SignIn) => {
+            "It stopped because Claude's sign-in on its sandbox was refused, so answering it won't help. Sign in again on the sandbox, then run it again."
+        }
+        _ if active && trouble == Some(crate::trouble::Kind::Limit) => {
+            "It stopped because a usage or spend limit was reached. Run it again once the limit is raised or resets."
+        }
         state::PARKED => {
             "Parked: it waited 30 min, so its sandbox may sleep. Answer it in the Claude app and it picks up again."
         }
@@ -361,6 +388,26 @@ pub fn sessions(
         "can_pause_all".into(),
         json!(st.is_some() && schedules.iter().any(|s| s.enabled)),
     );
+    // Try again runs the newest schedule a failed run of the trouble was for.
+    if let Some((state, _)) = st
+        && let Some(t) = crate::trouble::find(state, now_ms).first()
+        && let Some(name) = t
+            .runs
+            .iter()
+            .filter_map(|id| state.runs.get(id))
+            .map(|r| schedule_name(r, schedules))
+            .find(|n| !n.is_empty())
+    {
+        st_rec.0.insert("trouble_schedule".into(), json!(name));
+        // A run already on its way will tell.
+        st_rec.0.insert("can_try_again".into(), json!(!t.probing));
+        if t.probing {
+            st_rec.0.insert(
+                "trouble_steps".into(),
+                json!("A run is on its way to see whether it's fixed. If it gets through, this goes away."),
+            );
+        }
+    }
     b.entities.insert(STATUS_URI.into(), st_rec);
     b.queries
         .insert(crate::STATUS_QUERY.into(), vec![STATUS_URI.into()]);
@@ -548,6 +595,7 @@ pub fn schedules(
         let (last_status, last_text, last_color) = match (v.last, run) {
             (Some(o), _) if o.state == db::OCC_MISSED => ("missed".to_owned(), "Missed", ORANGE),
             (Some(o), _) if o.state == db::OCC_REFUSED => ("refused".to_owned(), "Refused", RED),
+            (Some(o), _) if o.state == db::OCC_HELD => ("held".to_owned(), "Held", ORANGE),
             (Some(o), None) if o.state == db::OCC_PENDING => {
                 ("sending".to_owned(), "Sending", GRAY)
             }

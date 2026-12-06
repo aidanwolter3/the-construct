@@ -59,7 +59,7 @@ pub fn channels(app: &str) -> Vec<NotificationChannel> {
         ch(
             WARNINGS,
             "Runner warnings",
-            "When a run is lost, doesn't start, runs too long, expires or fails; a sandbox goes down or keeps failing its disk; a scheduled run is missed; a security check on the runner warns; or a background agent's credential keeps being refused",
+            "When a run is lost, doesn't start, runs too long, expires or fails; a sandbox goes down, keeps failing its disk, isn't signed in to Claude or hits a usage limit; a scheduled run is missed; a security check on the runner warns; or a background agent's credential keeps being refused",
             Importance::High,
         ),
     ]
@@ -115,6 +115,16 @@ pub fn notifications(
     let target = |id: &str| Some(format!("agents://sessions/{id}"));
     let mut out = Vec::new();
     for e in effects {
+        // A run that failed because its sandbox isn't signed in to Claude,
+        // or hit a limit, is told once for its sandbox (the timer's
+        // `Notice::Trouble`), not once per run.
+        if let Effect::NeedsYou { run, .. }
+        | Effect::RunWarning { run, .. }
+        | Effect::NeedsReview { run, .. } = e
+            && crate::trouble::kind_of(run).is_some()
+        {
+            continue;
+        }
         out.push(match e {
             Effect::NeedsYou { run, key } => n(
                 NEEDS_YOU,
@@ -257,6 +267,14 @@ pub fn notifications(
                      trying what it may not do may have been steered by something it read: the call log \
                      (call_log) shows what it tried, and Pause background agents stops every schedule."
                 ),
+                None,
+                false,
+            ),
+            Notice::Trouble { title, body, key } => n(
+                WARNINGS,
+                key,
+                title.clone(),
+                text::clean(body, 600),
                 None,
                 false,
             ),

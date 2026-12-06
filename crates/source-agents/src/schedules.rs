@@ -18,6 +18,12 @@
 //! ([`chain`]). Its cron is the fallback: the early start and the cron's
 //! time share one occurrence and one request id, so it runs once.
 //!
+//! A sandbox in trouble only its owner can fix (Claude isn't signed in
+//! there, or a limit was reached: [`crate::trouble`]) holds the schedules
+//! that run there: their times are skipped as held, one warning says why,
+//! and one time is let through now and then to see whether it was fixed
+//! (decision `agents-sandbox-trouble`).
+//!
 //! The timer runs in the follower (every pass, connected or not) and in
 //! the source's notification poll, so it runs from server start for every
 //! pod signed in to a runner (`Source::keeps_open`).
@@ -90,6 +96,12 @@ pub enum Notice {
     GrantRefused {
         credential: String,
         count: i64,
+        key: String,
+    },
+    /// A sandbox is in trouble only its owner can fix: once per streak.
+    Trouble {
+        title: String,
+        body: String,
         key: String,
     },
     /// The runner refused an occurrence for good.
@@ -270,17 +282,30 @@ pub async fn tick(pod: &Pod, clients: &Clients, runner: Option<&Runner>, now: i6
             .await;
         return pass;
     };
-    let Ok((notices, pending, schedules)) = pod
+    let Ok((notices, pending, schedules, troubles)) = pod
         .blocking(move |s| {
             let notices = look(s, now)?;
             chain(s, now)?;
-            Ok((notices, db::pending(s)?, db::schedules(s)?))
+            let troubles = db::state(s)?
+                .map(|(st, _)| crate::trouble::find(&st, now))
+                .unwrap_or_default();
+            Ok((notices, db::pending(s)?, db::schedules(s)?, troubles))
         })
         .await
     else {
         return pass;
     };
     pass.notices = notices;
+    // One warning per streak of trouble (its key stays while it stands).
+    for t in &troubles {
+        pass.notices.push(Notice::Trouble {
+            title: t.title(),
+            body: format!("{} {}", t.detail(), t.steps()),
+            key: t.key(),
+        });
+    }
+    // Workspaces a time was let through to this pass: the rest wait for it.
+    let mut probed: Vec<String> = Vec::new();
     // Repeated refusals of a background agent's credential (the pod's call
     // log): a runner warning, at most once a day each.
     if let Ok(refused) = pod
@@ -328,6 +353,23 @@ pub async fn tick(pod: &Pod, clients: &Clients, runner: Option<&Runner>, now: i6
             changed = true;
             continue;
         }
+        // Its sandbox is in trouble only the owner can fix: it would fail
+        // the same way, so it is held (one time is let through now and
+        // then, see `trouble::holds`, to see whether it was fixed).
+        let in_trouble = troubles.iter().any(|t| t.workspace == s.workspace);
+        if crate::trouble::holds(&troubles, &s.workspace, now).is_some()
+            || (in_trouble && probed.contains(&s.workspace))
+        {
+            let o2 = o.clone();
+            let _ = pod
+                .blocking(move |st| db::set_occurrence(st, &o2, db::OCC_HELD, "", now))
+                .await;
+            changed = true;
+            continue;
+        }
+        if in_trouble {
+            probed.push(s.workspace.clone());
+        }
         match cap::command(clients, runner, &command(s, &o)).await {
             Ok(answer) => {
                 let run_id = cap::run_id_of(&answer).unwrap_or_default();
@@ -363,7 +405,14 @@ pub async fn tick(pod: &Pod, clients: &Clients, runner: Option<&Runner>, now: i6
             }
         }
     }
-    if changed || !pass.notices.is_empty() {
+    // A standing trouble's notice repeats every pass (stored once): it
+    // changes nothing shown.
+    if changed
+        || pass
+            .notices
+            .iter()
+            .any(|n| !matches!(n, Notice::Trouble { .. }))
+    {
         pod.publish_data_all(crate::NAME);
     }
     pass

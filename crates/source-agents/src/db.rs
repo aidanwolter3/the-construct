@@ -530,6 +530,9 @@ pub const OCC_PENDING: &str = "pending";
 pub const OCC_SENT: &str = "sent";
 pub const OCC_MISSED: &str = "missed";
 pub const OCC_REFUSED: &str = "refused";
+/// Not sent: trouble on its sandbox that only the owner can fix stood
+/// (decision `agents-sandbox-trouble`).
+pub const OCC_HELD: &str = "held";
 
 /// One occurrence of a schedule the timer (or Run now) took up.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -539,7 +542,8 @@ pub struct Occurrence {
     pub occurrence: String,
     /// Milliseconds.
     pub due_at: i64,
-    /// [`OCC_PENDING`], [`OCC_SENT`] or [`OCC_MISSED`].
+    /// [`OCC_PENDING`], [`OCC_SENT`], [`OCC_MISSED`], [`OCC_REFUSED`] or
+    /// [`OCC_HELD`].
     pub state: String,
     pub request_id: String,
     pub run_id: String,
