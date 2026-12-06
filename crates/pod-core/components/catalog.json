@@ -181,7 +181,7 @@
   },
   "title_meta": {
     "category": "row",
-    "use_when": "A bold title over one muted line: a name and its details."
+    "use_when": "A bold title over one muted line: a name and its details, or (style Title, weight SemiBold) a sheet's heading over a sentence."
   },
   "titled_section": {
     "category": "container",
