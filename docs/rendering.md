@@ -532,7 +532,9 @@ two. `dispatch_virtual_interaction`
 device state and answers the same, with the interaction's effects.
 
 The three drawing tools take turns: the server draws as many at once as it has CPUs (one on staging's
-`shared-cpu-1x`), across all its pods, since more only slow each other down, and `queue` counts the wait. Each
+`shared-cpu-1x`), across all its pods, since more only slow each other down, and `queue` counts the wait. The
+turns go in arrival order, but only two of one pod's drawings may be in that line at once (the rest wait in the
+pod's own), so a pod that starts many can't keep another pod's from a turn (`preview::POD_DRAWINGS`). Each
 answers within 60 s, its wait included, or answers `busy` ("try again in a minute") rather than hang until the
 caller gives up; a drawing given up stops at its next read or step, so its thread frees the turn
 (`preview::DRAWING_DEADLINE`, `on_render_thread`).
