@@ -62,3 +62,8 @@ Limits:
   they were adopted.
 - A `$item.<field>` filling a path segment of an endpoint is the adopter's own data; a value holding `/../` is the
   engine's to encode.
+- Since then (2026-12-06, security audit): `/v1/connected-apps/access` and `/v1/connected-apps/revoke` (raising
+  or revoking a connection's access) are classed `auth`, so an adopted element that calls them is shown as such,
+  not as an ordinary source action. The same reach finder now also guards writes below outward access (decision
+  `mcp-access-levels`): such a write can't add an agents, jacks or auth action, or a dangerous device command, that
+  the element didn't already reach.

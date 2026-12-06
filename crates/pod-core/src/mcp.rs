@@ -248,6 +248,27 @@ fn access_too_low(name: &str, needs: Access, has: Access) -> Value {
     })
 }
 
+/// The refusal of a write below outward that adds a button (or any action)
+/// doing an outward thing (`construct::write`): `(name, what it reaches)`.
+pub(crate) fn outward_reach_refused(has: Access, found: &[(String, String)]) -> Value {
+    json!({
+        "error": "access_too_low",
+        "needs": Access::Outward.id(),
+        "has": has.id(),
+        "reaches": found.iter().take(20).map(|(n, v)| json!({ "element": n, "reaches": v }))
+            .collect::<Vec<_>>(),
+        "detail": format!(
+            "Nothing was written: this would add an action that reaches outward ({}), which runs \
+             with the user's session when they tap it, and this connection has {} access. Leave \
+             it out, or tell the user: they can add it themselves, or raise this connection to \
+             outward in the app's Settings, Connected apps. Don't try to get around it.",
+            found.iter().map(|(_, v)| v.as_str()).collect::<std::collections::BTreeSet<_>>().into_iter()
+                .collect::<Vec<_>>().join(", "),
+            has.id()
+        ),
+    })
+}
+
 /// The scope of the credential calling the endpoint ([`authorized`]): an
 /// MCP credential's, else the pod token's session's.
 pub(crate) fn credential_scope(pod: &Pod, headers: &HeaderMap) -> crate::session::Scope {
