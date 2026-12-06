@@ -20,7 +20,7 @@
 #
 # Network access the environment needs (allow these domains in the environment's network policy). On the cloud
 # image, which has a C toolchain, jq, pkg-config and fonts, nothing comes from Ubuntu's package mirrors:
-#   static.rust-lang.org, sh.rustup.rs, crates.io, index.crates.io, static.crates.io   (Rust)
+#   static.rust-lang.org, crates.io, index.crates.io, static.crates.io                 (Rust)
 #   github.com, api.github.com, objects.githubusercontent.com                          (git, gh)
 #   the-construct-pod.fly.dev, the-construct-fake-pixelfed.fly.dev                     (staging checks)
 # Not installed: an Android SDK and NDK (the APK is built by CI and on the developer's Mac), macOS tools.
@@ -60,8 +60,38 @@ if command -v apt-get >/dev/null; then
   fi
 fi
 
+# rustup-init at the version and sha256 pinned in the CI image's Dockerfile (one place to bump both), checked before
+# it runs; rustup then checks the toolchain's own downloads. Never `curl sh.rustup.rs | sh`: an unchecked script
+# would run with the session's GitHub credentials.
+install_rustup() {
+  local version sha target dir
+  version=$(sed -n 's/^ARG RUSTUP_VERSION=//p' "$REPO_ROOT/.github/ci/Dockerfile")
+  sha=$(sed -n 's/^ARG RUSTUP_SHA256=//p' "$REPO_ROOT/.github/ci/Dockerfile")
+  target="$(uname -m)-unknown-linux-gnu"
+  if [[ -z $version || -z $sha ]]; then
+    echo "cloud_setup: RUSTUP_VERSION or RUSTUP_SHA256 missing from .github/ci/Dockerfile" >&2
+    return 1
+  fi
+  # The pinned hash is the x86_64 Linux binary's, the only host cloud sessions and CI run on.
+  if [[ $target != x86_64-unknown-linux-gnu ]]; then
+    echo "cloud_setup: no pinned rustup-init for $target; install rustup by hand (https://rustup.rs)" >&2
+    return 1
+  fi
+  dir=$(mktemp -d)
+  curl --proto '=https' --tlsv1.2 -fsSLo "$dir/rustup-init" \
+    "https://static.rust-lang.org/rustup/archive/$version/$target/rustup-init"
+  if ! echo "$sha  $dir/rustup-init" | sha256sum -c --quiet -; then
+    echo "cloud_setup: rustup-init $version does not match RUSTUP_SHA256; not running it" >&2
+    rm -rf "$dir"
+    return 1
+  fi
+  chmod +x "$dir/rustup-init"
+  "$dir/rustup-init" -y --profile minimal --component clippy,rustfmt
+  rm -rf "$dir"
+}
+
 if ! command -v cargo >/dev/null; then
-  curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --component clippy,rustfmt
+  install_rustup
   # shellcheck disable=SC1091
   source "$HOME/.cargo/env"
 fi
@@ -106,7 +136,7 @@ warm_caches() {
     with_backoff cargo install --locked --quiet cargo-nextest --version "$NEXTEST_VERSION" || failed+=(nextest)
   fi
   if [[ ${#failed[@]} == 0 ]]; then
-    echo done >"$WARM_STATUS"
+    echo "done" >"$WARM_STATUS"
   else
     echo "failed ${failed[*]}" >"$WARM_STATUS"
     echo "cloud_setup: WARNING: cache warm-up failed (${failed[*]}); the first build will download dependencies." >&2

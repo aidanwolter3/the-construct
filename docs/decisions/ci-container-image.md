@@ -36,7 +36,8 @@ main reads, and main's Rust job, the deploy gate, would run in it. Now:
   changed `rust-toolchain.toml` itself). Before main-only publishing, tags had no `main-` prefix; the check still
   accepts the base's old tag until main has published its own.
 - The build is pinned where it downloads: rustup-init and the cargo-nextest tarball at fixed versions, checked
-  against sha256s in the Dockerfile. Debian packages still come from `apt-get` at build time, so two builds of one
+  against sha256s in the Dockerfile. `scripts/cloud_setup.sh` installs rustup in cloud sessions from the same
+  pinned version and hash, read from the Dockerfile, instead of piping `sh.rustup.rs` into `sh`. Debian packages still come from `apt-get` at build time, so two builds of one
   hash can differ; only main builds the image that main runs.
 
 Anyone who can push a branch can still change `ci.yml` in it, and with it the permissions its run asks for; what
