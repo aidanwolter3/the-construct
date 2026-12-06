@@ -60,6 +60,36 @@ async fn headers_page(headers: HeaderMap) -> Response {
         .into_response()
 }
 
+/// [`headers_page`] as PHP's json_encode writes it (`/` as `\/`), with
+/// `+` as `\u002b` as other encoders do.
+async fn headers_php(headers: HeaderMap) -> Response {
+    let body = headers_page(headers).await;
+    let bytes = axum::body::to_bytes(body.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    String::from_utf8_lossy(&bytes)
+        .replace('/', "\\/")
+        .replace('+', "\\u002b")
+        .into_response()
+}
+
+/// The request's headers in an HTML list, HTML-escaped (`&#x2F;`, `&#43;`).
+async fn headers_html(headers: HeaderMap) -> Response {
+    let items: String = headers
+        .iter()
+        .map(|(k, v)| {
+            let v = v
+                .to_str()
+                .unwrap_or("")
+                .replace('&', "&amp;")
+                .replace('/', "&#x2F;")
+                .replace('+', "&#43;");
+            format!("<li>{k}: {v}</li>")
+        })
+        .collect();
+    axum::response::Html(format!("<html><body><ul>{items}</ul></body></html>")).into_response()
+}
+
 /// Redirects to `/echo` on another host name for this same server.
 async fn hop(headers: HeaderMap) -> Response {
     let host = headers
@@ -169,6 +199,8 @@ async fn serve(site: Arc<Site>) -> String {
         .route("/plain", get(plain_page))
         .route("/echo", get(echo))
         .route("/headers", get(headers_page))
+        .route("/headers.php", get(headers_php))
+        .route("/headers.html", get(headers_html))
         .route("/hop", get(hop))
         .with_state(site);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -740,6 +772,26 @@ async fn preview_redacts_an_echoed_secret() {
     )
     .await;
     assert!(!sample.to_string().contains("s3cret"), "{sample}");
+    // Nor when the body escapes it in a way the scrub doesn't match, to be
+    // decoded later: json_encode's `\/`, `\u002b`, HTML entities.
+    for (path, extract, items, map) in [
+        ("headers.php", "json", "data", json!({"title": "title"})),
+        ("headers.html", "selectors", "li", json!({"title": ""})),
+    ] {
+        let recipe = json!({"url": format!("{base}/{path}"), "extract": extract, "items": items,
+                            "headers": {"Authorization": "Bearer {secret:api_key}"}});
+        if extract == "json" {
+            // Sample items (selectors has none without a map).
+            let sample = ok(&pod, "collections_preview", recipe.clone()).await;
+            assert!(!sample.to_string().contains("s3cret"), "{sample}");
+        }
+        let mut mapped = recipe;
+        mapped["map"] = map;
+        let p = ok(&pod, "collections_preview", mapped).await;
+        let text = p.to_string();
+        assert!(text.contains("[redacted secret]"), "{p}");
+        assert!(!text.contains("s3cret"), "{p}");
+    }
 }
 
 /// A filler's fills scrub an echoed secret too, not only the preview: on
@@ -790,6 +842,35 @@ async fn fills_redact_an_echoed_secret() {
     let text = got[0]["title"].as_str().unwrap_or_default();
     assert!(text.contains("[redacted secret]"), "{got:?}");
     assert!(!text.contains("s3cret"), "{got:?}");
+
+    // Escapes decoded after the body was scrubbed: json_encode's `\/` and
+    // `\u002b`, and HTML entities.
+    for (name, path, extract, items, map) in [
+        (
+            "php",
+            "headers.php",
+            "json",
+            "data",
+            json!({"title": "title"}),
+        ),
+        (
+            "html",
+            "headers.html",
+            "selectors",
+            "li",
+            json!({"title": ""}),
+        ),
+    ] {
+        ok(&pod, "define_collection", json!({"name": name, "fields": [{"name": "title", "type": "text", "optional": true}],
+            "fillers": [{"kind": "fetch", "url": format!("{base}/{path}"), "extract": extract, "items": items,
+                         "map": map, "headers": headers}]})).await;
+        settle(&pod, name).await;
+        ok(&pod, "collections_refresh", json!({"collection": name})).await;
+        let got = rows(&pod, name).await;
+        let text = Value::Array(got.clone()).to_string();
+        assert!(text.contains("[redacted secret]"), "{got:?}");
+        assert!(!text.contains("s3cret"), "{got:?}");
+    }
 }
 
 /// A secret is sent only over https: a recipe can't send it in the clear,

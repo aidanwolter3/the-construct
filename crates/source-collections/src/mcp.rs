@@ -1460,14 +1460,21 @@ async fn preview(pod: &Pod, adapter: &CollectionsAdapter, args: &Value) -> Resul
     }
     if map.is_empty() {
         // Sample items to write the paths from.
-        let items = crate::fill::sample_items(&spec, body).map_err(bad)?;
+        let mut items = crate::fill::sample_items(&spec, body).map_err(bad)?;
+        // Its escapes are decoded only now: scrub again (issue #460).
+        items
+            .iter_mut()
+            .for_each(|v| crate::fill::redact_value(v, &sensitive));
         out["items"] = json!(items.len());
         out["sample_items"] =
             untrusted(&from, json!(items.into_iter().take(3).collect::<Vec<_>>()));
         out["next"] = json!("write map: {field: path into an item} and preview again");
         return Ok(out);
     }
-    let rows = web_extract::items::extract(&spec, body, &url, &map).map_err(bad)?;
+    let mut rows = web_extract::items::extract(&spec, body, &url, &map).map_err(bad)?;
+    rows.iter_mut()
+        .flat_map(|r| r.values_mut())
+        .for_each(|v| crate::fill::redact_value(v, &sensitive));
     out["items"] = json!(rows.len());
     if let Some(def) = &def {
         // As the collection would store them.
