@@ -261,12 +261,7 @@ impl Drop for TestServer {
 }
 
 /// A local address with nothing listening on it (yet).
-fn free_addr() -> SocketAddr {
-    TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-}
+use crate::ports::free_addr;
 
 fn temp_dir(tag: &str) -> PathBuf {
     let nanos = SystemTime::now()
