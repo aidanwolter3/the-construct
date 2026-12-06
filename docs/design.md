@@ -646,7 +646,10 @@ would do (start agent runs, plug jacks, delete, sign out) waits for the user's y
 `share_publicly` makes a read-only copy of a layout, the layouts it opens, and only the Collections rows they show,
 served as a web page at `/s/pub-…` or `/<handle>/<slug>` and drawn by the web client, also on the owner's own site
 (decision `site-origins`). Buttons that write are taken out. The copy is refreshed when its rows change; new rows wait for a new review unless the link says to publish them
-(decisions `public-web-links`, `public-links-share-the-closure`).
+(decisions `public-web-links`, `public-links-share-the-closure`). A visitor's own taps
+(`action.local.set`, such as a lesson's "Mark read") change only their copy, and their browser keeps them in its
+`localStorage` for that link, so the next visit shows them again; another browser starts fresh (decision
+`public-visitor-values`).
 
 ## Part 5 · Data sources
 

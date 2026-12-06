@@ -4,6 +4,7 @@
 // unsharing stops it. Then (decision `public-links-share-the-closure`) a list whose rows push their recipe is shared
 // with a short path: a visitor taps a row, the recipe shows, and Back returns. Last, a link opens in a new tab as
 // desktop Chrome opens one (running the page's frame inside window.open) and the page still answers taps after.
+// A visitor's tap that sets a field on their copy is still there after a reload, and only in their browser.
 // Screenshots go to the directory given.
 //   node crates/construct-web/tests/public_e2e.js <base url> <mcp key> <out dir>
 const { chromium } = require('playwright');
@@ -214,12 +215,56 @@ async function tool(name, args) {
   await tapper.waitForTimeout(300);
   await tapper.screenshot({ path: out + '/public-typed.png' });
 
+  // A visitor's own tap (`action.local.set`) survives a reload, in their browser only (decision
+  // `public-visitor-values`): a lesson marked read keeps its "Done" after a reload; another browser shows none.
+  await tool('define_collection', { name: 'lessons', fields: [{ name: 'title', type: 'text' }] });
+  for (const title of ['Layouts', 'Sharing']) await tool('add_row', { collection: 'lessons', values: { title } });
+  const lessons = await tool('create_layout', { title: 'Lessons', feeds: [['collections', 'lessons']], layout: {
+    type: 'core://Page', id: 'lessons', title: 'Lessons', root: { type: 'core://Column', children: [
+      { type: 'core://List', query_key: 'collection:lessons', item_template: { type: 'core://Tappable',
+        on_click: { intent: 'action.local.set', entity_uri: 'collections://lessons/$item.id', field: 'read',
+          value_expr: 'true' },
+        content: { type: 'core://Box', height_dp: 64, padding_h_dp: 16, content: { type: 'core://Row', spacing_dp: 12, children: [
+          { type: 'core://Text', style: 'Title', value_expr: '$item.title' },
+          { type: 'core://Conditional', value: '$item.read', content:
+            { type: 'core://Text', style: 'Body', value_expr: 'Done' } }] } } } }] } } });
+  const lessonsReview = await tool('share_publicly', { layout: lessons.id, slug: 'lessons' });
+  const lessonsLink = await tool('share_publicly', { layout: lessons.id, slug: 'lessons',
+    confirm: lessonsReview.review_id });
+  check(lessons.id && lessonsLink.short_url, 'shared lessons at ' + lessonsLink.short_url);
+  const find = (p, t) => p.evaluate((t) => window.constructFind && window.constructFind(t), t);
+  const reader = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  reader.on('pageerror', (e) => errors.push(e.message));
+  await reader.goto(base + '/webcook/lessons');
+  await reader.waitForSelector('body.ready', { timeout: 60000 });
+  await reader.waitForTimeout(800);
+  check(!(await find(reader, 'Done')), 'no lesson is done at first');
+  const sharing = await find(reader, 'Sharing');
+  check(sharing, 'the lessons show');
+  await reader.mouse.click(sharing[0], sharing[1]);
+  await reader.waitForTimeout(600);
+  check(await find(reader, 'Done'), 'a tap marks a lesson done');
+  await reader.reload();
+  await reader.waitForSelector('body.ready', { timeout: 60000 });
+  await reader.waitForTimeout(800);
+  await reader.screenshot({ path: out + '/public-kept.png' });
+  const done = await find(reader, 'Done');
+  check(done && Math.abs(done[1] - sharing[1]) < 32, 'after a reload the lesson is still done');
+  const other = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const stranger = await other.newPage();
+  stranger.on('pageerror', (e) => errors.push(e.message));
+  await stranger.goto(base + '/webcook/lessons');
+  await stranger.waitForSelector('body.ready', { timeout: 60000 });
+  await stranger.waitForTimeout(800);
+  check(!(await find(stranger, 'Done')), 'another browser keeps its own: none done');
+  await other.close();
+
   check(errors.length === 0, 'no page errors' + (errors.length ? ': ' + errors.join('; ') : ''));
   await browser.close();
 
   // The next test (site_e2e.js) shares from the same pod under another handle, which a pod can change only with
   // no live links carrying the old one.
-  for (const l of [mealsLink, linksLink, searchLink]) {
+  for (const l of [mealsLink, linksLink, searchLink, lessonsLink]) {
     check((await tool('unshare_publicly', { link: l.link })).ok, 'unshared ' + l.short_url);
   }
 })().catch((e) => {
