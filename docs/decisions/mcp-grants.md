@@ -107,6 +107,13 @@ Since then (2026-11-26, step 5): every call a credential makes is logged by the 
 with whether its grant or access refused it, a granted credential refused 3 times in an hour raises a Runner
 warning, and the owner can undo a morning's background work in one step (decision [`mcp-call-log`](mcp-call-log.md)).
 
+Since then (2026-12-06, security audit): **the page renderer holds the limit past its first URL.** The browser
+follows redirects and loads a page's resources itself, through its proxy, which runs in its own tasks where the
+call's task-local limit didn't reach; only the first URL was checked, so an open redirect on a screen's host led the
+browser anywhere. The render now hands the call's limit to its proxy, which refuses a tunnel or plain request to any
+other host (redirects, script navigations, frames, scripts, XHR: subresources too), and a navigation of the page off
+the limit fails the render with the refusal (not recorded as the site blocking the pod).
+
 Since then (2026-11-27, step 6): Sense is no longer a Claude session but the Foreman's Sense program (its decision
 `sense-program`): code fetches, checks and writes, and a model with no tools reads each stranger's message alone and
 plans needs from trusted facts apart from outside ones. Its grant narrows to the two calls it makes,

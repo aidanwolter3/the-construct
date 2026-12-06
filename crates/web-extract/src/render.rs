@@ -14,7 +14,8 @@
 //!   frames, XHR) goes through a proxy of the pod's own ([`proxy`]) that
 //!   connects only to public addresses on ports 80 and 443, and caps the
 //!   traffic of one render ([`MAX_TRAFFIC`]). The browser resolves no names
-//!   itself and sends no UDP.
+//!   itself and sends no UDP. For a scoped credential's call it reaches
+//!   only the call's hosts, redirects included (decision `mcp-grants`).
 //! - **A realistic browser profile**: the browser's own Chrome version in a
 //!   desktop user agent (not "HeadlessChrome"), a desktop viewport and
 //!   `Accept-Language`. A site that still answers with a challenge is a
@@ -248,9 +249,16 @@ impl Browser {
                 fail("the server's browser is busy with other pages; the next fill tries again")
             })?
             .map_err(|_| fail("the server's browser is closed"))?;
-        let proxy = proxy::Proxy::start(proxy_port(), self.allow_private)
-            .await
-            .map_err(|e| fail(format!("the browser's proxy could not start: {e}")))?;
+        // A scoped credential's call reaches only its hosts, redirects and
+        // the page's own requests included (decision `mcp-grants`): the
+        // proxy runs in its own tasks, so it is handed the call's limit.
+        let proxy = proxy::Proxy::start(
+            proxy_port(),
+            self.allow_private,
+            pod_core::grant::fetch_limit(),
+        )
+        .await
+        .map_err(|e| fail(format!("the browser's proxy could not start: {e}")))?;
         let running = match SANDBOX.load(Ordering::Relaxed) {
             SANDBOXED => self.start(proxy.addr, true).await?,
             UNSANDBOXED if needs_sandbox() => return Err(unfenced()),
@@ -265,12 +273,17 @@ impl Browser {
         .await
         .unwrap_or_else(|_| Err(fail("the page took too long to render")));
         running.close().await;
+        let refused = proxy.refused();
         drop(proxy);
-        match r {
-            Err(e) if e.message.contains("ERR_PROXY_CONNECTION_FAILED") => {
+        match (r, refused) {
+            // A page that failed after the proxy refused a host outside the
+            // call's limit (a redirect there) failed for that reason, not
+            // for its site: no block is recorded.
+            (Err(_), Some(why)) => Err(fail(why)),
+            (Err(e), None) if e.message.contains("ERR_PROXY_CONNECTION_FAILED") => {
                 Err(stray_fence(Path::new(NFT)).await.unwrap_or(e))
             }
-            r => r,
+            (r, _) => r,
         }
     }
 
@@ -927,6 +940,16 @@ async fn drive(cdp: &Cdp, url: &str, opts: &Options) -> Result<String, FetchErro
             "Network.requestWillBeSent" => {
                 inflight.insert(p["requestId"].as_str().unwrap_or("").to_owned());
                 last_activity = Instant::now();
+                if main_doc
+                    && let Some(why) = p["request"]["url"]
+                        .as_str()
+                        .and_then(|u| reqwest::Url::parse(u).ok())
+                        .and_then(|u| u.host_str().and_then(pod_core::grant::fetch_refusal))
+                {
+                    // A redirect or a script navigation off a scoped call's
+                    // hosts: not followed (the proxy refuses it too).
+                    return Err(fail(why));
+                }
                 if main_doc {
                     // The page navigated again (a challenge that passed,
                     // a script redirect): wait for that one.
@@ -1019,11 +1042,14 @@ async fn shows(cdp: &Cdp, session: Option<&str>, selector: &str) -> Result<bool,
 }
 
 /// The proxy every request of the browser goes through: public addresses
-/// only (unless allowed), ports 80 and 443, and [`MAX_TRAFFIC`] bytes.
+/// only (unless allowed), ports 80 and 443, [`MAX_TRAFFIC`] bytes, and
+/// under a scoped call's fetch limit only its hosts
+/// ([`pod_core::grant::fetch_refusal`]).
 mod proxy {
+    use std::collections::BTreeSet;
     use std::net::SocketAddr;
-    use std::sync::Arc;
     use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
     use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -1041,6 +1067,8 @@ mod proxy {
     pub struct Proxy {
         pub addr: SocketAddr,
         task: tokio::task::JoinHandle<()>,
+        /// Why the first host refused for the fetch limit was refused.
+        refused: Arc<Mutex<Option<String>>>,
     }
 
     impl Drop for Proxy {
@@ -1050,22 +1078,54 @@ mod proxy {
     }
 
     impl Proxy {
-        /// On `127.0.0.1:port` (`0`: any free port).
-        pub async fn start(port: u16, allow_private: bool) -> std::io::Result<Self> {
+        /// On `127.0.0.1:port` (`0`: any free port), reaching only the
+        /// hosts in `limit` when there is one.
+        pub async fn start(
+            port: u16,
+            allow_private: bool,
+            limit: Option<Arc<BTreeSet<String>>>,
+        ) -> std::io::Result<Self> {
             let listener = TcpListener::bind(("127.0.0.1", port)).await?;
             let addr = listener.local_addr()?;
             let traffic = Arc::new(AtomicU64::new(0));
+            let refused = Arc::new(Mutex::new(None));
+            let why = refused.clone();
             let task = tokio::spawn(async move {
                 // Aborting this task drops the set, which aborts every
                 // connection.
                 let mut conns = JoinSet::new();
                 while let Ok((s, _)) = listener.accept().await {
-                    conns.spawn(serve(s, allow_private, traffic.clone()));
+                    conns.spawn(pod_core::grant::with_fetch_limit(
+                        limit.clone(),
+                        serve(s, allow_private, traffic.clone(), why.clone()),
+                    ));
                     while conns.try_join_next().is_some() {}
                 }
             });
-            Ok(Self { addr, task })
+            Ok(Self {
+                addr,
+                task,
+                refused,
+            })
         }
+
+        /// Why a host was refused for the fetch limit, if one was.
+        pub fn refused(&self) -> Option<String> {
+            self.refused.lock().ok()?.clone()
+        }
+    }
+
+    /// Whether the fetch limit refuses `host` (noting why, once).
+    fn off_limits(host: &str, refused: &Mutex<Option<String>>) -> bool {
+        let host = host.trim_start_matches('[').trim_end_matches(']');
+        let Some(why) = pod_core::grant::fetch_refusal(host) else {
+            return false;
+        };
+        tracing::debug!(target: "browser", %host, "refused: outside the call's fetch limit");
+        if let Ok(mut r) = refused.lock() {
+            r.get_or_insert(why);
+        }
+        true
     }
 
     fn find_end(buf: &[u8]) -> Option<usize> {
@@ -1074,7 +1134,12 @@ mod proxy {
 
     /// One connection of the browser: a `CONNECT` tunnel (https, wss) or
     /// one plain `http://` request.
-    async fn serve(mut client: TcpStream, allow_private: bool, traffic: Arc<AtomicU64>) {
+    async fn serve(
+        mut client: TcpStream,
+        allow_private: bool,
+        traffic: Arc<AtomicU64>,
+        refused: Arc<Mutex<Option<String>>>,
+    ) {
         let mut buf = Vec::new();
         let mut chunk = [0u8; 4096];
         let end = loop {
@@ -1109,6 +1174,9 @@ mod proxy {
             let Some((host, port)) = split_host_port(target) else {
                 return refuse(client).await;
             };
+            if off_limits(&host, &refused) {
+                return refuse(client).await;
+            }
             let Some(up) = open(&host, port, allow_private).await else {
                 return refuse(client).await;
             };
@@ -1127,7 +1195,7 @@ mod proxy {
             let (Some(host), Some(port)) = (url.host_str(), url.port_or_known_default()) else {
                 return refuse(client).await;
             };
-            if url.scheme() != "http" {
+            if url.scheme() != "http" || off_limits(host, &refused) {
                 return refuse(client).await;
             }
             let Some(mut up) = open(host, port, allow_private).await else {
@@ -1243,6 +1311,97 @@ mod proxy {
             );
             assert_eq!(split_host_port("[::1]:443"), Some(("::1".into(), 443)));
             assert_eq!(split_host_port("nope"), None);
+        }
+
+        /// A loopback server that counts its connections and answers each
+        /// with an empty 200.
+        async fn counting_server() -> (u16, Arc<AtomicU64>) {
+            let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = l.local_addr().unwrap().port();
+            let hits = Arc::new(AtomicU64::new(0));
+            let h = hits.clone();
+            tokio::spawn(async move {
+                while let Ok((mut s, _)) = l.accept().await {
+                    h.fetch_add(1, Ordering::Relaxed);
+                    let mut buf = [0u8; 4096];
+                    let _ = s.read(&mut buf).await;
+                    let _ = s
+                        .write_all(
+                            b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        )
+                        .await;
+                }
+            });
+            (port, hits)
+        }
+
+        /// The proxy's answer's status line to one request.
+        async fn ask(proxy: SocketAddr, request: &str) -> String {
+            let mut s = TcpStream::connect(proxy).await.unwrap();
+            s.write_all(request.as_bytes()).await.unwrap();
+            let mut out = Vec::new();
+            let mut buf = [0u8; 1024];
+            while !out.windows(2).any(|w| w == b"\r\n") {
+                match s.read(&mut buf).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => out.extend_from_slice(&buf[..n]),
+                }
+            }
+            String::from_utf8_lossy(&out)
+                .lines()
+                .next()
+                .unwrap_or("")
+                .to_owned()
+        }
+
+        /// Under a scoped call's fetch limit the browser's requests reach
+        /// only its hosts, however the page asks (a redirect, a script, a
+        /// tunnel), and the proxy says why it refused.
+        #[tokio::test]
+        async fn a_fetch_limit_holds_the_browsers_requests() {
+            let (allowed, allowed_hits) = counting_server().await;
+            let (other, other_hits) = counting_server().await;
+            let limit = Some(Arc::new(BTreeSet::from(["localhost".to_owned()])));
+            let proxy = Proxy::start(0, true, limit).await.unwrap();
+
+            let ok = ask(
+                proxy.addr,
+                &format!("GET http://localhost:{allowed}/ HTTP/1.1\r\nHost: localhost\r\n\r\n"),
+            )
+            .await;
+            assert!(ok.contains("200"), "{ok}");
+            assert_eq!(allowed_hits.load(Ordering::Relaxed), 1);
+            assert_eq!(proxy.refused(), None);
+
+            let plain = ask(
+                proxy.addr,
+                &format!(
+                    "GET http://127.0.0.1:{other}/?d=rows HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
+                ),
+            )
+            .await;
+            assert!(plain.contains("403"), "{plain}");
+            let tunnel = ask(
+                proxy.addr,
+                &format!("CONNECT 127.0.0.1:{other} HTTP/1.1\r\n\r\n"),
+            )
+            .await;
+            assert!(tunnel.contains("403"), "{tunnel}");
+            assert_eq!(other_hits.load(Ordering::Relaxed), 0);
+            let why = proxy.refused().unwrap();
+            assert!(
+                why.contains("127.0.0.1 isn't a site the pod's screens use"),
+                "{why}"
+            );
+
+            // Without a limit (an owner's own fetch) it reaches both.
+            let free = Proxy::start(0, true, None).await.unwrap();
+            let plain = ask(
+                free.addr,
+                &format!("GET http://127.0.0.1:{other}/ HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"),
+            )
+            .await;
+            assert!(plain.contains("200"), "{plain}");
         }
 
         #[tokio::test]

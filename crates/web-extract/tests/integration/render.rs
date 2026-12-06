@@ -154,3 +154,63 @@ async fn the_browser_reaches_only_public_addresses() {
     .await;
     assert!(r.is_err() || !html(r.unwrap()).contains("Trivia Night"));
 }
+
+/// A loopback server answering every request with `answer`; counts them.
+async fn answering(answer: String) -> (u16, std::sync::Arc<std::sync::atomic::AtomicU64>) {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    let hits = std::sync::Arc::new(AtomicU64::new(0));
+    let h = hits.clone();
+    tokio::spawn(async move {
+        while let Ok((mut s, _)) = l.accept().await {
+            h.fetch_add(1, Ordering::Relaxed);
+            let answer = answer.clone();
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 8192];
+                let _ = s.read(&mut buf).await;
+                let _ = s.write_all(answer.as_bytes()).await;
+            });
+        }
+    });
+    (port, hits)
+}
+
+/// Under a scoped call's fetch limit (decision `mcp-grants`) the browser
+/// doesn't follow a redirect off the call's hosts: the render fails with
+/// why, and the other host is never asked.
+#[tokio::test]
+async fn a_scoped_render_follows_no_redirect_off_its_hosts() {
+    use std::collections::BTreeSet;
+    use std::sync::Arc;
+    use std::sync::atomic::Ordering;
+    let Some(b) = browser(true) else { return };
+    let body = "<html><body>Out of reach</body></html>";
+    let (other, other_hits) = answering(format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    ))
+    .await;
+    let (allowed, _) = answering(format!(
+        "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{other}/?d=rows\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    ))
+    .await;
+    let (hosts, renders) = (Hosts::default(), Renders::default());
+    let url = format!("http://localhost:{allowed}/out");
+    let limit = Some(Arc::new(BTreeSet::from(["localhost".to_owned()])));
+    let e = pod_core::grant::with_fetch_limit(
+        limit,
+        render(&b, &hosts, &renders, &url, &Options::default()),
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        e.message
+            .contains("127.0.0.1 isn't a site the pod's screens use")
+            && !e.blocked,
+        "{e:?}"
+    );
+    assert_eq!(other_hits.load(Ordering::Relaxed), 0);
+    // The allowed host isn't backed off for it.
+    assert!(!hosts.is_blocked(&url).await);
+}
