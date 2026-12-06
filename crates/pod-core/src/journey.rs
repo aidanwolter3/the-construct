@@ -447,7 +447,7 @@ pub(crate) async fn walk(pod: &Pod, headers: &HeaderMap, args: &Value) -> Value 
     let started_at = crate::util::now_secs();
     // The writes' rows are answered as the walk drew them.
     let strip = reader.inner.strip.clone().map(|k| (pod.clone(), k));
-    let result = preview::on_render_thread(move || {
+    let result = preview::on_render_thread(&pod.previews.turns, move || {
         reader.inner.layouts();
         let (root, mut data) = match reader.layout(&start) {
             Ok(x) => x,

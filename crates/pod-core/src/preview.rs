@@ -112,9 +112,19 @@ fn within_arg(args: &Value) -> Option<Option<String>> {
 type Shared = Arc<Mutex<Preview>>;
 
 /// The pod's live previews.
-#[derive(Default)]
 pub struct Previews {
     list: Mutex<VecDeque<(String, Shared)>>,
+    /// This pod's share of [`DRAWING_QUEUE`] ([`POD_DRAWINGS`]).
+    pub(crate) turns: Arc<tokio::sync::Semaphore>,
+}
+
+impl Default for Previews {
+    fn default() -> Self {
+        Self {
+            list: Mutex::default(),
+            turns: Arc::new(tokio::sync::Semaphore::new(POD_DRAWINGS)),
+        }
+    }
 }
 
 impl Previews {
@@ -1100,7 +1110,8 @@ pub(crate) async fn render_layout_preview(pod: &Pod, headers: &HeaderMap, args: 
     // layouts, their data and the zone.
     let loaded = started.elapsed();
     let queued = std::time::Instant::now();
-    on_render_thread(move || {
+    let share = pod.previews.turns.clone();
+    on_render_thread(&share, move || {
         let ms_queue = queued.elapsed().as_secs_f64() * 1000.0;
         let device_started = std::time::Instant::now();
         // The device data, as a client builds it, for what these layouts bind.
@@ -1211,6 +1222,12 @@ static DRAWING_QUEUE: std::sync::LazyLock<Arc<tokio::sync::Semaphore>> =
         Arc::new(tokio::sync::Semaphore::new(cpus))
     });
 
+/// How many of one pod's drawings may hold or wait for a turn of
+/// [`DRAWING_QUEUE`] at once; the rest wait in the pod's own line. The queue
+/// serves in arrival order, so however many drawings one pod starts, another
+/// pod's waits behind at most this many of them.
+const POD_DRAWINGS: usize = 2;
+
 std::thread_local! {
     /// Set on a drawing's thread once its caller has stopped waiting for it.
     static STOPPED: std::cell::RefCell<Option<Arc<std::sync::atomic::AtomicBool>>> =
@@ -1259,19 +1276,36 @@ impl Drop for GiveUp {
     }
 }
 
-/// Run `f` (blocking: it loads and draws) on a thread of its own with
-/// [`RENDER_STACK`], once [`DRAWING_QUEUE`] gives it a turn, and wait for it
-/// without holding a runtime worker. If the caller stops waiting (the call's
-/// [`DRAWING_DEADLINE`] passed), [`stopped`] turns true on that thread, which
-/// keeps its turn until it ends.
-pub(crate) async fn on_render_thread<T: Send + 'static>(
-    f: impl FnOnce() -> T + Send + 'static,
-) -> Result<T, String> {
-    let turn = DRAWING_QUEUE
+/// A turn of `all`, waited for once the pod's own `share` lets this drawing
+/// into the line.
+async fn take_turn(
+    share: &Arc<tokio::sync::Semaphore>,
+    all: &Arc<tokio::sync::Semaphore>,
+) -> Result<[tokio::sync::OwnedSemaphorePermit; 2], String> {
+    let mine = share
         .clone()
         .acquire_owned()
         .await
         .map_err(|e| e.to_string())?;
+    let turn = all
+        .clone()
+        .acquire_owned()
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok([mine, turn])
+}
+
+/// Run `f` (blocking: it loads and draws) on a thread of its own with
+/// [`RENDER_STACK`], once [`DRAWING_QUEUE`] gives it a turn (it waits for one
+/// only when the pod's `share`, [`Previews::turns`], lets it), and wait for it
+/// without holding a runtime worker. If the caller stops waiting (the call's
+/// [`DRAWING_DEADLINE`] passed), [`stopped`] turns true on that thread, which
+/// keeps its turns until it ends.
+pub(crate) async fn on_render_thread<T: Send + 'static>(
+    share: &Arc<tokio::sync::Semaphore>,
+    f: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, String> {
+    let turn = take_turn(share, &DRAWING_QUEUE).await?;
     let flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let give_up = GiveUp(flag.clone());
     let (tx, rx) = tokio::sync::oneshot::channel();
@@ -1313,7 +1347,7 @@ pub(crate) async fn dispatch_virtual_interaction(pod: &Pod, args: &Value) -> Val
     };
     let args = args.clone();
     let strip = drawn_strip();
-    on_render_thread(move || {
+    on_render_thread(&pod.previews.turns, move || {
         let mut p = shared.lock().unwrap_or_else(|p| p.into_inner());
         if strip.is_some() && p.strip != strip {
             // Drawn with what this call's grant withholds.
@@ -1368,10 +1402,12 @@ mod tests {
 
     #[tokio::test]
     async fn a_drawing_given_up_is_told_to_stop_and_frees_its_turn() {
+        // A share of one: the next drawing needs the one given up to free it.
+        let share = Arc::new(tokio::sync::Semaphore::new(1));
         let (tx, rx) = std::sync::mpsc::channel();
         let gave_up = tokio::time::timeout(
             Duration::from_millis(100),
-            on_render_thread(move || {
+            on_render_thread(&share, move || {
                 while !stopped() {
                     std::thread::sleep(Duration::from_millis(5));
                 }
@@ -1382,10 +1418,40 @@ mod tests {
         assert!(gave_up.is_err());
         rx.recv_timeout(Duration::from_secs(5))
             .expect("the drawing's thread saw it was stopped");
-        let next = tokio::time::timeout(Duration::from_secs(5), on_render_thread(stopped))
+        let next = tokio::time::timeout(Duration::from_secs(5), on_render_thread(&share, stopped))
             .await
             .expect("the next drawing got a turn");
         assert_eq!(next, Ok(false), "a new drawing starts out not stopped");
+    }
+
+    #[tokio::test]
+    async fn one_pods_drawings_dont_keep_anothers_from_a_turn() {
+        // One turn for the whole server, taken while both pods line up.
+        let all = Arc::new(tokio::sync::Semaphore::new(1));
+        let held = all.clone().acquire_owned().await.unwrap();
+        let a = Previews::default().turns;
+        let b = Previews::default().turns;
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let mut waiting = Vec::new();
+        for (pod, share) in [("a", &a), ("a", &a), ("a", &a), ("a", &a), ("b", &b)] {
+            let (share, all, order) = (share.clone(), all.clone(), order.clone());
+            waiting.push(tokio::spawn(async move {
+                let _turn = take_turn(&share, &all).await.unwrap();
+                order.lock().unwrap().push(pod);
+            }));
+            // Each in line before the next arrives.
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        drop(held);
+        for w in waiting {
+            w.await.unwrap();
+        }
+        let order = order.lock().unwrap();
+        let b_at = order.iter().position(|p| *p == "b").unwrap();
+        assert!(
+            b_at <= POD_DRAWINGS,
+            "pod b waited behind more than pod a's share: {order:?}"
+        );
     }
 
     #[test]
