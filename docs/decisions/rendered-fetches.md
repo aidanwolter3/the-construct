@@ -38,7 +38,8 @@ rest read it as a fetched page. A `wait_for` that never matches is a failure, no
   interface, which connects only to public addresses (`pod_core::net::is_public_ip`, checked on each answer) on
   ports 80 and 443 and stops a render after 40 MB. The browser resolves no names itself (`--host-resolver-rules`)
   and sends no UDP around the proxy (WebRTC). Chromium's sandbox is off (the server runs as root in its
-  container); the proxy and the throwaway profile are what contain it.
+  container); the proxy and the throwaway profile are what contain it. For a scoped credential's call the proxy
+  also reaches only the call's hosts, redirects and every resource included (decision `mcp-grants`).
 - **No headers:** a rendered filler sends none (the browser would send them to every host the page loads from), so
   no secrets.
 - **The server's browser:** `CONSTRUCT_BROWSER` names the binary (`off`: none); unset, the first Chromium on `PATH`.
