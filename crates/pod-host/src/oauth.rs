@@ -944,17 +944,17 @@ pub(crate) async fn token(State(host): State<Arc<Host>>, req: Request) -> Respon
     let access = random_token(MCP_TOKEN_PREFIX);
     let access_hash = session_hash(&access);
     let pod_id = c.pod_id.clone();
-    let stored = label.clone();
     let via = redirect_host(&c.redirect_uri).map(|(_, h)| h);
     let level = c.access;
-    match host
+    let label = match host
         .blocking(move |h| {
             h.store
-                .insert_mcp_credential(&pod_id, &access_hash, &stored, via.as_deref(), level)
+                .insert_mcp_credential(&pod_id, &access_hash, &label, via.as_deref(), level)
         })
         .await
     {
-        Ok(Ok(())) => {}
+        // The name it is known by: the client's own, made unique in the pod.
+        Ok(Ok(stored)) => stored,
         _ => {
             return oauth_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -962,7 +962,7 @@ pub(crate) async fn token(State(host): State<Arc<Host>>, req: Request) -> Respon
                 "store error",
             );
         }
-    }
+    };
     tracing::info!(client = %label, access = level.id(), "OAuth: MCP credential issued");
     metrics::inc(metrics::CREDENTIALS_ISSUED, &[("kind", "mcp")]);
     (

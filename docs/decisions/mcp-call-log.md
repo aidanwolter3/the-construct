@@ -22,6 +22,14 @@ Decision:
   an answer are kept because undo needs them: a row edit's id and the checkpoint an applied edit group took. Kept
   30 days. The name is the credential's label, sent by the host as `x-construct-mcp-label` and stripped from every
   incoming request like the other host headers, so a client can't name itself.
+- **Unique names** (added after a security audit): an OAuth client picks its own `client_name` when it registers,
+  so a second client could register as "Claude" and its calls, refusal warnings and undo would merge with the
+  owner's connection. The host makes a pod's MCP credential labels unique when it issues one: a name another of
+  the pod's credentials has (compared without case) gets the first free " (n)", "Claude (2)", and the name is cut
+  to 72 characters first so the number survives the log's 80. host.db migration 17 (`mcp_labels_unique`) numbers
+  existing duplicates the same way, the oldest keeping its name. Considered: keying the log by a credential id
+  beside the label (a pod store migration, and `undo_background {credential}` would still need a name the owner
+  can say); unique labels also tell the apps apart in Connected apps.
 - **`call_log {since?, credential?, refused?, limit?}`** (MCP, read): totals per credential since a time (default
   the start of today in the pod's zone) and the calls themselves, newest first.
 - **A refusal warning.** When a granted credential is refused 3 times within an hour, the Agents source's timer

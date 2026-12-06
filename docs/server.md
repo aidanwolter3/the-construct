@@ -251,7 +251,9 @@ does when it finishes.
   field a screen opens as an address (`target_uri: $item.<field>`) it sets only to one of the pod's own routes.
 - MCP call log (decision [`mcp-call-log`](decisions/mcp-call-log.md)): the host also sends the credential's label
   in `x-construct-mcp-label` (base64url; dropped from any request that comes in), and the pod logs every call under
-  it in `mcp_calls` (30 days).
+  it in `mcp_calls` (30 days). Labels are unique within a pod: a credential issued under a name another of the
+  pod's MCP credentials has (an OAuth client names itself) is numbered, "Claude (2)" (host.db migration 17,
+  `mcp_labels_unique`, numbered the ones from before the same way, the oldest keeping its name).
 
   The host stores it with the credential, sends it as `x-construct-mcp-grant` (dropped from any request that comes
   in) and keeps it when Connected apps changes the access. The pod refuses any tool, row write or edit group

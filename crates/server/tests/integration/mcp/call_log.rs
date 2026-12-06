@@ -214,3 +214,55 @@ async fn every_call_is_logged_and_undo_reverts_a_mornings_work() {
         "{again}"
     );
 }
+
+/// A second OAuth client that registers under the owner's connection's name
+/// gets a name of its own, so the log and an undo tell the two apart.
+#[tokio::test]
+async fn two_clients_with_one_name_are_logged_and_undone_apart() {
+    let env = env().await;
+    let pod_code = env.pod("mine").await;
+    // Both register as "Claude".
+    let first = env.connect_with(&pod_code, "outward").await;
+    let second = env.connect_with(&pod_code, "outward").await;
+    ok(
+        &env,
+        &first,
+        "define_collection",
+        json!({"name": "needs", "fields": [{"name": "title", "type": "text"}]}),
+    )
+    .await;
+    for (key, title) in [(&first, "The owner's need"), (&second, "The other's need")] {
+        ok(
+            &env,
+            key,
+            "add_row",
+            json!({ "collection": "needs", "values": { "title": title } }),
+        )
+        .await;
+    }
+
+    let log = ok(&env, &first, "call_log", json!({ "since": 0 })).await;
+    let mut names: Vec<&str> = log["credentials"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|c| c["credential"].as_str())
+        .collect();
+    names.sort_unstable();
+    assert_eq!(names, ["Claude", "Claude (2)"], "{log}");
+
+    // Undoing the second undoes only its row.
+    let undone = ok(
+        &env,
+        &first,
+        "undo_background",
+        json!({ "since": 0, "credential": "Claude (2)" }),
+    )
+    .await;
+    assert_eq!(undone["edits"], 1, "{undone}");
+    let now = rows(&env, &first).await;
+    assert!(
+        now.contains("The owner's need") && !now.contains("The other's need"),
+        "{now}"
+    );
+}
