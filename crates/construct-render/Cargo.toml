@@ -88,4 +88,4 @@ required-features = ["viewer"]
 crate-type = ["lib", "cdylib"]
 
 [dev-dependencies]
-
+tempfile = "3"

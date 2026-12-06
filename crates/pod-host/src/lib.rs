@@ -1137,9 +1137,22 @@ impl Host {
                     store.set_pod_setting(k, v).map_err(|e| e.to_string())?;
                 }
             }
+            // Other sites' images, kept beside the database and counted
+            // toward its quota (decision `image-caches`).
+            let image_cap = match kind {
+                PodKind::Admin => pod_core::image_proxy::POD_CACHE_BYTES,
+                PodKind::Temporary => pod_core::image_proxy::TEMPORARY_POD_CACHE_BYTES,
+            };
+            let images = pod_core::image_proxy::ImageCache::open(
+                host.pod_dir(&pod_id)?
+                    .join(pod_core::image_proxy::CACHE_DIR),
+                image_cap,
+            )
+            .with_quota(Some(max_bytes));
             let state = (host.factory)(store)?
                 .with_upload_quota_bytes(Some(quota))
-                .with_disk_guard(Some(guard));
+                .with_disk_guard(Some(guard))
+                .with_image_cache(Some(images));
             Ok((state, kind))
         })
         .await
