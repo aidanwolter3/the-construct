@@ -24,7 +24,9 @@ Decision:
 - **Upgrading existing rows.** A one-time migration can't do it, because the key may be set (or rotated) after the
   deploy. A new `Source::on_open` hook runs every time a pod opens, after its migrations; the Pixelfed adapter
   re-seals every value that is plaintext or sealed under an older key, in one transaction. Sign-ins survive: the
-  plaintext is read and written back sealed.
+  plaintext is read and written back sealed. Every store that seals does the same when the pod opens: Agents and
+  Taste in their `on_open`, Collections for its secrets (`collections_set_secret`), and the core for jack secrets
+  (the `web_search` API key) and MCP server tokens and client secrets, before the sources' hooks.
 - **No key (development, or a deploy before the secret is set).** Values are stored in plaintext and existing
   plaintext keeps working, so deploying without the secret doesn't break anything. The server warns at startup, and
   logs an error when `FLY_APP_NAME` is set.

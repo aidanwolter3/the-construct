@@ -265,6 +265,36 @@ fn set_secret(store: &Store, s: &mut Server, field: &str, value: Option<&str>) {
     }
 }
 
+/// Seal (again) every stored server secret (tokens, client secret) that is
+/// plaintext or sealed with an older key, under the store's current key.
+/// Runs when a pod opens; values that don't open are left as they are.
+/// Returns how many servers changed.
+pub fn reseal(store: &Store) -> rusqlite::Result<usize> {
+    let secrets = store.secrets().clone();
+    if !secrets.enabled() {
+        return Ok(0);
+    }
+    store.transaction(|tx| {
+        let rows: Vec<(String, String)> = {
+            let mut st = tx.prepare("SELECT name, secrets FROM mcp_servers")?;
+            st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<_>>()?
+        };
+        let mut done = 0;
+        for (name, stored) in rows {
+            let mut map = parse_map(stored);
+            if secrets.reseal_map(&mut map, |k| secret_context(&name, k)) {
+                tx.execute(
+                    "UPDATE mcp_servers SET secrets = ?2 WHERE name = ?1",
+                    params![name, Value::Object(map).to_string()],
+                )?;
+                done += 1;
+            }
+        }
+        Ok(done)
+    })
+}
+
 /// The servers as `list_jacks` shows them under the `mcp` jack: name, URL
 /// and state.
 pub fn summaries(c: &Connection) -> rusqlite::Result<Vec<Value>> {

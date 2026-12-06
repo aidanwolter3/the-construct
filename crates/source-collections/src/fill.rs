@@ -300,6 +300,34 @@ pub fn set_secret(
     })
 }
 
+/// Seal (again) every stored secret that is plaintext or sealed with an
+/// older key, under the store's current key. Runs when a pod opens; values
+/// that don't open are left as they are. Returns how many were sealed.
+pub fn reseal_secrets(store: &pod_core::store::Store) -> rusqlite::Result<usize> {
+    let secrets = store.secrets().clone();
+    if !secrets.enabled() {
+        return Ok(0);
+    }
+    store.transaction(|tx| {
+        let rows: Vec<(String, String)> = {
+            let mut st = tx.prepare("SELECT name, value FROM collections_secrets")?;
+            st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<_>>()?
+        };
+        let mut done = 0;
+        for (name, stored) in rows {
+            if let Some(new) = secrets.reseal(&secret_context(&name), &stored) {
+                tx.execute(
+                    "UPDATE collections_secrets SET value = ?2 WHERE name = ?1",
+                    params![name, new],
+                )?;
+                done += 1;
+            }
+        }
+        Ok(done)
+    })
+}
+
 /// The host a secret is bound to, from what `collections_set_secret` was
 /// given: a host name or a URL (its host), lowercase.
 pub fn secret_host(given: &str) -> Option<String> {
@@ -3695,6 +3723,47 @@ pub fn health(def: &Definition, f: &Filler, st: &State, now: i64, off: Off, agen
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A secret stored without a key is sealed once one is set, and sealed
+    /// again under a new key, so it still opens after the old key is dropped.
+    #[test]
+    fn reseal_seals_plain_secrets_and_rotates() {
+        use pod_core::secrets::Secrets;
+        let raw = |s: &pod_core::store::Store| -> String {
+            s.with_conn(|c| {
+                c.query_row(
+                    "SELECT value FROM collections_secrets WHERE name = 'shop_key'",
+                    [],
+                    |r| r.get(0),
+                )
+            })
+            .unwrap()
+        };
+        let s = pod_core::store::Store::open_in_memory()
+            .unwrap()
+            .with_secrets(Secrets::none());
+        s.migrate_adapter(NAME, db::MIGRATIONS).unwrap();
+        set_secret(&s, "shop_key", Some(("k-123", "api.shop.example")), 1).unwrap();
+        assert_eq!(raw(&s), "k-123");
+        assert_eq!(reseal_secrets(&s).unwrap(), 0, "no key: nothing to do");
+
+        let s = s.with_secrets(Secrets::from_keys(&[[1; 32]]));
+        assert_eq!(reseal_secrets(&s).unwrap(), 1);
+        assert_eq!(reseal_secrets(&s).unwrap(), 0, "idempotent");
+        let sealed = raw(&s);
+        assert!(Secrets::is_sealed(&sealed));
+
+        let s = s.with_secrets(Secrets::from_keys(&[[2; 32], [1; 32]]));
+        assert_eq!(reseal_secrets(&s).unwrap(), 1);
+        assert_ne!(raw(&s), sealed);
+        let s = s.with_secrets(Secrets::from_keys(&[[2; 32]]));
+        assert_eq!(
+            s.secrets()
+                .open(&secret_context("shop_key"), &raw(&s))
+                .unwrap(),
+            "k-123"
+        );
+    }
 
     #[test]
     fn web_values_are_normalized() {

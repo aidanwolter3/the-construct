@@ -243,6 +243,34 @@ impl Secrets {
         }
     }
 
+    /// `stored` sealed again under the first key when it
+    /// [needs it](Self::needs_reseal) and opens for `context`; `None` to
+    /// leave it as it is.
+    pub fn reseal(&self, context: &str, stored: &str) -> Option<String> {
+        if !self.needs_reseal(stored) {
+            return None;
+        }
+        let plain = self.open(context, stored).ok()?;
+        Some(self.seal(context, &plain))
+    }
+
+    /// Reseal ([`Self::reseal`]) each string value of `map` (a row's sealed
+    /// fields by name), its context from the field name. Whether any changed.
+    pub fn reseal_map(
+        &self,
+        map: &mut serde_json::Map<String, serde_json::Value>,
+        context: impl Fn(&str) -> String,
+    ) -> bool {
+        let mut changed = false;
+        for (k, v) in map.iter_mut() {
+            if let Some(new) = v.as_str().and_then(|s| self.reseal(&context(k), s)) {
+                *v = serde_json::Value::String(new);
+                changed = true;
+            }
+        }
+        changed
+    }
+
     /// Whether `stored` is a sealed value (not plaintext).
     pub fn is_sealed(stored: &str) -> bool {
         stored.starts_with(PREFIX)
