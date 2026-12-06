@@ -969,7 +969,9 @@ The renderer only ever sees its snapshots.
 #### Its parts
 
 - **The cache** (`cache.db`, SQLite): entities, data loads, construct objects, form values, notifications, so the
-  last screen shows at once on launch and offline.
+  last screen shows at once on launch and offline. Beside it, `images/` keeps the bytes of downloaded images (at most
+  200 MiB, the least recently drawn going first), which the renderer reads before asking the pod, so pictures seen
+  before draw at once too; leaving the pod clears both (decision `image-caches`).
 - **The outbox** (`action_outbox`): optimistic changes and their requests, written in one transaction, sent oldest
   first, rolled back on a refusal, retried on failure; one the pod keeps failing for 10 minutes is given up and
   rolled back, and `local://connection` says when changes are stuck and which were given up. A refetch re-applies

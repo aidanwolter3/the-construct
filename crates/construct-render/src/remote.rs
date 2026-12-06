@@ -22,6 +22,7 @@ pub use crate::device_data::{
 use crate::images::ImageStore;
 use crate::interact::{Done, Loaded, Loader, Session, Write, Written};
 use crate::layout::Viewport;
+use client_core::image_cache::ImageCache;
 
 /// The key home has in the construct.
 const HOME: &str = "home";
@@ -301,7 +302,7 @@ impl PodClient {
             base: self.base.clone(),
             bearer: Arc::new(move || (!token.is_empty()).then(|| token.clone())),
         };
-        fetch_images(&s.images, None, Some(pod));
+        fetch_images(&s.images, None, Some(pod), None);
         Ok(s)
     }
 }
@@ -497,8 +498,15 @@ fn decode(bytes: &[u8]) -> image::ImageResult<image::RgbaImage> {
 /// the pod's own images from it, other sites' through its image proxy
 /// ([`route`]); without a pod, only staged photos. One that fails keeps its
 /// placeholder. A `file://` image is read only from `staged`, the engine's
-/// staged attachments.
-pub fn fetch_images(store: &ImageStore, staged: Option<&std::path::Path>, pod: Option<ImagePod>) {
+/// staged attachments. With `disk` (the engine's kept images, decision
+/// `image-caches`), an image kept there is drawn from it without asking
+/// the pod, and what is downloaded is kept there.
+pub fn fetch_images(
+    store: &ImageStore,
+    staged: Option<&std::path::Path>,
+    pod: Option<ImagePod>,
+    disk: Option<Arc<ImageCache>>,
+) {
     // Newest first: what is on screen now goes before what scrolled past.
     let queue: Arc<(Mutex<Vec<String>>, std::sync::Condvar)> = Arc::default();
     let staged = staged.map(std::path::Path::to_path_buf);
@@ -507,6 +515,7 @@ pub fn fetch_images(store: &ImageStore, staged: Option<&std::path::Path>, pod: O
         let store = store.clone();
         let staged = staged.clone();
         let pod = pod.clone();
+        let disk = disk.clone();
         std::thread::spawn(move || {
             let http = image_client(pod.as_ref().map(|p| p.base.as_str()));
             loop {
@@ -520,17 +529,20 @@ pub fn fetch_images(store: &ImageStore, staged: Option<&std::path::Path>, pod: O
                         q = ready.wait(q).unwrap_or_else(|p| p.into_inner());
                     }
                 };
-                let bytes = match route(&url, pod.as_ref()) {
+                let img = match route(&url, pod.as_ref()) {
                     // A staged photo (`construct://attachments/<id>`) is a local file.
-                    Route::Staged(u) => read_staged(&u, staged.as_deref()),
-                    Route::Pod(u) => download(&http, &u, None),
-                    Route::Proxy(u) => pod
-                        .as_ref()
-                        .and_then(|p| (p.bearer)())
-                        .and_then(|t| download(&http, &u, Some(&t))),
+                    Route::Staged(u) => {
+                        read_staged(&u, staged.as_deref()).and_then(|b| decode_image(&b))
+                    }
+                    Route::Pod(u) => kept_or(disk.as_deref(), &url, || download(&http, &u, None)),
+                    Route::Proxy(u) => kept_or(disk.as_deref(), &url, || {
+                        pod.as_ref()
+                            .and_then(|p| (p.bearer)())
+                            .and_then(|t| download(&http, &u, Some(&t)))
+                    }),
                     Route::Refused => None,
                 };
-                store.insert(&url, bytes.and_then(|b| decode_image(&b)));
+                store.insert(&url, img);
             }
         });
     }
@@ -539,6 +551,31 @@ pub fn fetch_images(store: &ImageStore, staged: Option<&std::path::Path>, pod: O
         lock.lock().unwrap_or_else(|p| p.into_inner()).push(url);
         ready.notify_one();
     });
+}
+
+/// The image at `url`: from `disk` while its copy is fresh, else
+/// `download`ed (and kept when it decodes), else the stale copy (offline).
+fn kept_or(
+    disk: Option<&ImageCache>,
+    url: &str,
+    download: impl FnOnce() -> Option<Vec<u8>>,
+) -> Option<image::RgbaImage> {
+    let kept = disk.and_then(|d| d.get(url));
+    if let Some(k) = &kept
+        && k.fresh()
+        && let Some(img) = decode_image(&k.bytes)
+    {
+        return Some(img);
+    }
+    if let Some(bytes) = download()
+        && let Some(img) = decode_image(&bytes)
+    {
+        if let Some(d) = disk {
+            d.put(url, &bytes);
+        }
+        return Some(img);
+    }
+    kept.and_then(|k| decode_image(&k.bytes))
 }
 
 /// The bytes of a `file://` image, when the file is inside `staged` (links
@@ -704,6 +741,34 @@ mod tests {
         ));
     }
 
+    /// Issue #499: an image downloaded once draws on the next launch (a
+    /// new store over the same folder) without asking the pod.
+    #[test]
+    fn kept_images_draw_without_asking_the_pod() {
+        let (base, seen) = server(png_answer(&png(3, 3)));
+        let dir = tempfile::tempdir().unwrap();
+        let disk = || {
+            Some(Arc::new(ImageCache::open(
+                dir.path().join("images"),
+                1 << 20,
+            )))
+        };
+        let url = format!("{base}/v1/p/a/media/1.png");
+        let store = ImageStore::new();
+        fetch_images(&store, None, Some(pod_at(&base, None)), disk());
+        assert_eq!(load(&store, &url), "ready");
+        seen.recv_timeout(Duration::from_secs(5)).unwrap();
+        let store = ImageStore::new();
+        fetch_images(&store, None, Some(pod_at(&base, None)), disk());
+        assert_eq!(load(&store, &url), "ready");
+        assert!(seen.try_recv().is_err());
+        // Not kept: asked again.
+        let store = ImageStore::new();
+        fetch_images(&store, None, Some(pod_at(&base, None)), None);
+        assert_eq!(load(&store, &url), "ready");
+        seen.recv_timeout(Duration::from_secs(5)).unwrap();
+    }
+
     /// An image on the device's network (another port of loopback here) is
     /// never fetched: the pod's proxy is asked, with the session.
     #[test]
@@ -711,7 +776,12 @@ mod tests {
         let (lan, lan_seen) = server(png_answer(&png(2, 2)));
         let (base, pod_seen) = server(png_answer(&png(2, 2)));
         let store = ImageStore::new();
-        fetch_images(&store, None, Some(pod_at(&base, Some("session-secret"))));
+        fetch_images(
+            &store,
+            None,
+            Some(pod_at(&base, Some("session-secret"))),
+            None,
+        );
         let url = format!("{lan}/router.png");
         assert_eq!(load(&store, &url), "ready");
         let req = pod_seen.recv_timeout(Duration::from_secs(5)).unwrap();
@@ -727,7 +797,7 @@ mod tests {
         assert!(lan_seen.try_recv().is_err());
         // Signed out: nothing is fetched at all.
         let store = ImageStore::new();
-        fetch_images(&store, None, Some(pod_at(&base, None)));
+        fetch_images(&store, None, Some(pod_at(&base, None)), None);
         assert_eq!(load(&store, &format!("{lan}/other.png")), "failed");
         assert!(pod_seen.try_recv().is_err());
         assert!(lan_seen.try_recv().is_err());
@@ -745,7 +815,7 @@ mod tests {
         let (base2, _) = server(unsized_answer);
         for base in [base, base2] {
             let store = ImageStore::new();
-            fetch_images(&store, None, Some(pod_at(&base, None)));
+            fetch_images(&store, None, Some(pod_at(&base, None)), None);
             assert_eq!(load(&store, &format!("{base}/media/big.png")), "failed");
         }
     }

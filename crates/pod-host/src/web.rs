@@ -459,7 +459,9 @@ async fn image_of(host: Arc<Host>, named: Named, q: Option<String>) -> Response 
         );
         return crate::rate_limited();
     }
-    pod_core::image_proxy::proxy(url).await
+    // The owner pod's cache (decision `image-caches`); without it, fetched.
+    let pod = host.pod(&c.owner_pod).await.ok().map(|p| p.pod.clone());
+    pod_core::image_proxy::proxy(pod, url).await
 }
 
 /// The cookie's token on a request the host may take it on: the web client
@@ -844,11 +846,12 @@ pub(crate) fn image_allowed(host: &Host, pod: &str) -> bool {
 /// A public `http(s)` image for `pod`'s page, passed on by
 /// [`pod_core::image_proxy::proxy`], at most [`IMAGES_PER_MINUTE`] tries per
 /// pod (429 `rate_limited`).
-async fn proxy_image(host: &Host, pod: &str, url: reqwest::Url) -> Response {
+async fn proxy_image(host: &Arc<Host>, pod: &str, url: reqwest::Url) -> Response {
     if !image_allowed(host, pod) {
         return crate::rate_limited();
     }
-    pod_core::image_proxy::proxy(url).await
+    let pod = host.pod(pod).await.ok().map(|p| p.pod.clone());
+    pod_core::image_proxy::proxy(pod, url).await
 }
 
 #[cfg(test)]

@@ -221,6 +221,15 @@ impl Store {
         Ok(())
     }
 
+    /// The database file's size: its pages, used or free (what
+    /// [`Self::set_max_bytes`] holds).
+    pub fn bytes_used(&self) -> rusqlite::Result<u64> {
+        let conn = self.conn();
+        let pages: i64 = conn.query_row("PRAGMA page_count", [], |r| r.get(0))?;
+        let page: i64 = conn.query_row("PRAGMA page_size", [], |r| r.get(0))?;
+        Ok(pages.max(0) as u64 * page.max(0) as u64)
+    }
+
     /// Seal secrets with `secrets` instead of the process-wide keys (tests,
     /// or a host that reads its keys elsewhere).
     pub fn with_secrets(mut self, secrets: crate::secrets::Secrets) -> Self {

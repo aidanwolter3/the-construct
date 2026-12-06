@@ -82,7 +82,7 @@ How the pipeline works: [notifications.md](notifications.md).
 |---|---|
 | `POST /v1/uploads` (raw body, `Idempotency-Key`) | `{upload_id}`. JPEG, PNG or WebP, checked by content; 413 over `CONSTRUCT_UPLOAD_MAX_BYTES`, 507 `upload_quota_exceeded` or `low_disk_space`. |
 | `GET /v1/uploads/{id}` *public* | The file. The id is a 128-bit capability; it lives until a source releases it, or 24 h if never claimed. |
-| `GET /v1/image?url=<url>` | A signed-in session: an image of a public `http(s)` site, fetched by the pod for the native clients as `/web/image` is for the browser (the device never fetches another host, issue #443); 400 for other URLs (a port other than the default too), 401 without a session; 429 `rate_limited` past 120 tries a minute per pod, counted with `/web/image`. |
+| `GET /v1/image?url=<url>` | A signed-in session: an image of a public `http(s)` site, fetched by the pod for the native clients as `/web/image` is for the browser (the device never fetches another host, issue #443); 400 for other URLs (a port other than the default too), 401 without a session; 429 `rate_limited` past 120 tries a minute per pod, counted with `/web/image`. Kept on disk per pod: served without asking the site for 24 hours, then revalidated (`ETag` / `Last-Modified`; while the site can't be reached the kept copy is served), counted toward the pod's storage quota (decision `image-caches`). |
 
 How a create carries attachments: [posting.md](posting.md).
 
@@ -114,7 +114,7 @@ like any other.
 | `POST /web/logout` | Deletes the browser's session (the cookie's, or a site's bearer) and clears the cookie. |
 | `GET /web/site?origin=&return=&state=&challenge=` *public* | Only for an origin in `CONSTRUCT_SITE_ORIGINS` (decision [`site-origins`](decisions/site-origins.md)), a path `return` on it, and a PKCE S256 `challenge`: the page where the pod code is typed for that site; 400 otherwise. Its form (`POST /web/site`, rate-limited like `POST /v1/pods/open`) redirects (303) to `<origin><return>?construct_code=<code>&state=<state>`. |
 | `POST /web/site/token {code, verifier}` *public* | From the site's `Origin` (else 403 `not_a_site`): the single-use code (5 minutes) and its PKCE verifier for a browser session of the pod -> `{session_token, expires_in}`, used as a bearer; 400 `invalid_grant`. |
-| `GET /web/image?url=<url>` | With the cookie (or a site's bearer): an image of a public `http(s)` site, passed on (raster images only, not SVG, at most 10 MiB, sent with `nosniff` and a sandboxing CSP so one opened on its own runs nothing); 400 for other URLs, including a port other than the default; 429 `rate_limited` past 120 tries a minute per pod. |
+| `GET /web/image?url=<url>` | With the cookie (or a site's bearer): an image of a public `http(s)` site, passed on (raster images only, not SVG, at most 10 MiB, sent with `nosniff` and a sandboxing CSP so one opened on its own runs nothing); 400 for other URLs, including a port other than the default; 429 `rate_limited` past 120 tries a minute per pod. Kept in the pod's image cache, as `/v1/image` is. |
 
 The cookie stands for its session on every other route, but only on requests with `x-construct-client: web` and,
 where the browser sends `Sec-Fetch-Site`, `same-origin`; a pod code put in the cookie is not taken, and `/v1/mcp`
