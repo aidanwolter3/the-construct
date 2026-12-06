@@ -25,7 +25,10 @@ Decision:
 - **Said once.** `agents:status` carries the trouble (`trouble`, `trouble_text`, `trouble_detail`, `trouble_steps`,
   `trouble_schedule`, `can_try_again`), and the Agents layout shows it as a banner with the steps and **Try again**
   (Run now of a schedule the failed runs were for). The runs it covers leave `needs_you_count` and send no
-  notification of their own; one "Runner warnings" notification per streak replaces them.
+  notification of their own; one "Runner warnings" notification per streak replaces them. The timer finds a standing
+  trouble again every pass but hands its warning on once per server run (it remembers the keys it handed on), because
+  handing a warning on looks up its owner layout by materializing every layout of the pod: done every pass, that
+  starved the 1-CPU staging machine until Fly's health checks failed.
 - **Held, then tried.** A time due on a workspace in trouble is recorded `held` and not sent. One is let through once
   the newest failure is 3 hours old and nothing there is on its way, so a fix the owner makes without tapping Try
   again is noticed within a few hours, and a limit that resets is too.

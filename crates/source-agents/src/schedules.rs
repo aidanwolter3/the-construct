@@ -125,6 +125,22 @@ pub struct Pass {
 #[derive(Debug, Default)]
 pub struct Timer(tokio::sync::Mutex<()>);
 
+/// The keys of the standing warnings this pod's timer has already handed on.
+/// A standing warning (a sandbox's trouble, a credential's refusals) is found
+/// again every pass; handing it on again would cost a lookup of the warning's
+/// owner (every layout of the pod materialized) and a refresh of every
+/// client each pass, enough to starve a small server.
+#[derive(Debug, Default)]
+struct Announced(std::sync::Mutex<std::collections::HashSet<String>>);
+
+/// The key of a warning the timer finds again every pass while it stands.
+fn standing_key(n: &Notice) -> Option<String> {
+    match n {
+        Notice::Trouble { key, .. } | Notice::GrantRefused { key, .. } => Some(key.clone()),
+        _ => None,
+    }
+}
+
 /// Take up the due occurrences of every schedule (pure on the store; no
 /// runner): those past [`MISS_AFTER_MS`] are missed, the others wait to be
 /// sent. Blocking.
@@ -321,6 +337,17 @@ pub async fn tick(pod: &Pod, clients: &Clients, runner: Option<&Runner>, now: i6
             });
         }
     }
+    // A standing warning is found again every pass: hand each on once (the
+    // keys of those no longer found are forgotten).
+    {
+        let announced = pod.local::<Announced>();
+        let mut said = announced.0.lock().unwrap_or_else(|e| e.into_inner());
+        let found: std::collections::HashSet<String> =
+            pass.notices.iter().filter_map(standing_key).collect();
+        said.retain(|k| found.contains(k));
+        pass.notices
+            .retain(|n| standing_key(n).is_none_or(|k| said.insert(k)));
+    }
     let mut changed = false;
     for o in pending {
         let Some(s) = schedules.iter().find(|s| s.id == o.schedule_id) else {
@@ -405,8 +432,7 @@ pub async fn tick(pod: &Pod, clients: &Clients, runner: Option<&Runner>, now: i6
             }
         }
     }
-    // A standing trouble's notice repeats every pass (stored once): it
-    // changes nothing shown.
+    // A new trouble's warning changes nothing shown.
     if changed
         || pass
             .notices
