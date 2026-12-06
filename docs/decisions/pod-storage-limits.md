@@ -55,3 +55,12 @@ quota (the most it can grow to), stay under it, so the total holds however they 
 slots: 8 MiB of database (a fresh pod with a tried layout and a few collections uses far less) and 6 MiB of uploads.
 Event streams got their cap too, at the host: per address, per pod, for temporary pods together and in total
 (`docs/server.md`, "Event streams").
+
+**Update (2026-12-06, security audit): the limiter no longer fails closed, and temporary pods count per IPv4 /24.**
+Refusing new keys when the table is full handed out a lockout: about 10 000 IPv4 addresses (or 200 IPv6 /48s) keeping
+the pod-code table full turned every new caller away from `/v1/pods/open`, `/web/session`, `/web/site` and the OAuth
+consent form. Now a new key takes the slot of the key with the fewest hits (the oldest of those). A key at its limit
+has the most hits, so it is dropped only once every other key has as many, and cycling through new addresses still
+doesn't reset one's own count. Failing open costs little: a pod code is 256 random bits. Temporary pod creation also
+counts per IPv4 /24 (10 an hour, as per /48), since ten addresses could take all 50 pods for a day. The /24 level stays
+off the pod-code and registration limits, where too many people share one.

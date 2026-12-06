@@ -1866,7 +1866,7 @@ async fn open_with_token(State(host): State<Arc<Host>>, req: Request) -> Respons
 
 /// `POST /v1/pods/temporary`: a new temporary pod (when enabled) ->
 /// `{session_token, expires_at, pod}`. 404 when disabled, 429 when this
-/// client (or its IPv6 /48) made too many, 503 `temporary_pods_full` at the
+/// client (or its IPv6 /48 or IPv4 /24) made too many, 503 `temporary_pods_full` at the
 /// cap or `low_disk_space` when the data volume is nearly full.
 async fn temporary_pod(State(host): State<Arc<Host>>, req: Request) -> Response {
     let Some(temp) = host.config.temporary else {
