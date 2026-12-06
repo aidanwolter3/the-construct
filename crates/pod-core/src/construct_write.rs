@@ -867,6 +867,56 @@ pub async fn mcp(pod: &Pod, name: &str, args: &Value) -> Option<Result<Value, Va
 
 type Tool = fn(&Pod, &Connection, &Value) -> Result<Value, Value>;
 
+/// The most earlier versions of a name looked through for what it reached.
+const OUTWARD_HISTORY: usize = 100;
+
+/// Refuse a write below outward that makes an element reach an outward
+/// action (an agent run or schedule, a jack, a sign-in or connection's
+/// access, a dangerous device command) none of its earlier versions reached
+/// (decision `mcp-access-levels`): the owner's tap would run it with the
+/// owner's session, so a button is as outward as the call it makes. Each
+/// name the write moved is checked, followers re-sealed over a changed
+/// component too. In the write's transaction.
+fn no_new_outward(
+    conn: &Connection,
+    has: crate::mcp::Access,
+    moved: &[(String, i64)],
+) -> Result<(), Value> {
+    let objects = ConnObjects::new(conn);
+    let mut first: BTreeMap<&str, i64> = BTreeMap::new();
+    for (n, seq) in moved {
+        let e = first.entry(n.as_str()).or_insert(*seq);
+        *e = (*e).min(*seq);
+    }
+    let mut found = Vec::new();
+    for (name, before) in first {
+        let Some(id) = cstore::name(conn, name).map_err(store_err)? else {
+            continue;
+        };
+        let mut new = super::adopted::outward_reach(&objects, &id)
+            .map_err(|e| refuse("invalid_layout", e))?;
+        // What the name reached before this write, newest first.
+        for entry in cstore::history(conn, name)
+            .map_err(store_err)?
+            .into_iter()
+            .filter(|e| e.seq < before && !e.hash.is_empty())
+            .take(OUTWARD_HISTORY)
+        {
+            if new.is_empty() {
+                break;
+            }
+            let old = super::adopted::outward_reach(&objects, &entry.hash).unwrap_or_default();
+            new.retain(|v| !old.contains(v));
+        }
+        found.extend(new.into_iter().map(|v| (name.to_owned(), v)));
+    }
+    if found.is_empty() {
+        Ok(())
+    } else {
+        Err(crate::mcp::outward_reach_refused(has, &found))
+    }
+}
+
 /// What a write makes a device fetch: `{objects, bytes}` for a client on a
 /// manifest (the elements written and the new manifest: an element sealed
 /// again because something it references moved is the same element to it),
@@ -920,12 +970,17 @@ pub(crate) async fn run_write(
         b
     })?;
     let (p, a) = (pod.clone(), args.clone());
+    // Read here: the task-local doesn't reach the blocking thread.
+    let below = crate::mcp::call_access().filter(|a| *a < crate::mcp::Access::Outward);
     let r = crate::timing::spawn_blocking(move || {
         let st = super::state(&p);
         let _guard = st.write_lock.lock().unwrap_or_else(|e| e.into_inner());
         let mut out = None;
         let tx = p.store().transaction(|tx| {
-            let r = f(&p, tx, &a);
+            let r = f(&p, tx, &a).and_then(|(answer, moved)| match below {
+                Some(has) => no_new_outward(tx, has, &moved).map(|()| (answer, moved)),
+                None => Ok((answer, moved)),
+            });
             let ok = r.is_ok();
             out = Some(r);
             if ok {

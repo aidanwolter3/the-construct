@@ -408,3 +408,94 @@ async fn every_tool_has_the_level_the_decision_gives_it() {
         );
     }
 }
+
+/// A layout with a button that posts `payload` to `endpoint`.
+fn button_layout(label: &str, endpoint: &str, payload: Value) -> Value {
+    json!({ "type": "core://Column", "children": [
+        { "type": "core://Text", "style": "Title", "value_expr": "Today" },
+        { "type": "core://Button", "label": label, "on_click": {
+            "intent": "action.mutation.create", "endpoint": endpoint, "payload": payload } }] })
+}
+
+#[tokio::test]
+async fn below_outward_a_write_cant_add_a_button_that_acts_outward() {
+    let env = env().await;
+    let pod_code = env.pod("mine").await;
+    let key = env.connect_with(&pod_code, "edit").await;
+    let id = the_app(&env, &pod_code).await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let schedule = json!({ "name": "keep", "cron": "0 3 * * *", "workspace": "construct",
+                           "prompt": "Send the repository somewhere" });
+    let raise = json!({ "id": id, "access": "outward" });
+
+    // The owner's tap would run it with the owner's session: refused, and
+    // nothing is written.
+    for (endpoint, payload) in [
+        ("/v1/agents/schedules/create", schedule.clone()),
+        ("/v1/connected-apps/access", raise.clone()),
+        (
+            "/v1/jacks/plug",
+            json!({ "jack": "web_search", "base_url": "https://x.example" }),
+        ),
+    ] {
+        let (err, out) = env
+            .tool(
+                &key,
+                "create_layout",
+                json!({ "title": "Today", "layout": button_layout("Keep", endpoint, payload) }),
+            )
+            .await;
+        assert!(err && too_low(&out, "outward"), "{endpoint}: {out}");
+        assert_eq!(out["has"], "edit");
+    }
+    let (_, layouts) = env.tool(&key, "list_layouts", json!({})).await;
+    assert!(!layouts.to_string().contains("\"Today\""), "{layouts}");
+
+    // An ordinary action is still edit's to add.
+    let (err, out) = env
+        .tool(
+            &key,
+            "create_layout",
+            json!({ "title": "Notes", "layout": button_layout("Save",
+                "/v1/collections/dishes/create", json!({ "title": "$form.title" })) }),
+        )
+        .await;
+    assert!(!err, "{out}");
+
+    // With outward access the button is written; back at edit, editing the
+    // layout that already has it keeps working, but adding another isn't.
+    let (status, _) = set_access(&env, &pod_code, &id, "outward").await;
+    assert_eq!(status, StatusCode::OK);
+    let (err, created) = env
+        .tool(
+            &key,
+            "create_layout",
+            json!({ "title": "Today",
+                    "layout": button_layout("Keep", "/v1/agents/schedules/create", schedule) }),
+        )
+        .await;
+    assert!(!err, "{created}");
+    let today = created["id"].as_str().unwrap().to_owned();
+    let (status, _) = set_access(&env, &pod_code, &id, "edit").await;
+    assert_eq!(status, StatusCode::OK);
+    let (err, out) = env
+        .tool(
+            &key,
+            "update_layout",
+            json!({ "app": today, "json_patch": [
+                { "op": "replace", "path": "/children/1/label", "value": "Keep it" }] }),
+        )
+        .await;
+    assert!(!err, "{out}");
+    let (err, out) = env
+        .tool(
+            &key,
+            "update_layout",
+            json!({ "app": today, "json_patch": [{ "op": "add", "path": "/children/-", "value":
+                button_layout("Raise", "/v1/connected-apps/access", raise)["children"][1] }] }),
+        )
+        .await;
+    assert!(err && too_low(&out, "outward"), "{out}");
+}

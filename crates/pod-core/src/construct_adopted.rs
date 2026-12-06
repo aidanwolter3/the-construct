@@ -153,7 +153,10 @@ fn dangerous_endpoint(path: &str) -> Option<&'static str> {
         // Undoing or restoring the owner's screens (decision `edit-groups`),
         // background undo among them (`/v1/background/undo`).
         "edit-groups" | "checkpoints" | "background" => return Some("construct"),
-        "auth" | "oauth" | "sessions" | "pods" | "devices" | "sign-in" | "signin" => {
+        // Raising or revoking a connection's access (decision
+        // `mcp-access-levels`) is a sign-in matter too.
+        "auth" | "oauth" | "sessions" | "pods" | "devices" | "sign-in" | "signin"
+        | "connected-apps" => {
             return Some("auth");
         }
         _ => {}
@@ -166,6 +169,55 @@ fn dangerous_endpoint(path: &str) -> Option<&'static str> {
         return Some("delete");
     }
     None
+}
+
+/// The outward thing `r` reaches, if it is one (decision
+/// `mcp-access-levels`): an agents, jacks or auth endpoint (or one whose
+/// first segment is named only when tapped), a dangerous device command or
+/// a sign-in intent. Deletes and undo are edit-level, so not among them.
+fn outward(r: &Reach) -> Option<String> {
+    let v = r.value.trim();
+    match r.kind {
+        "endpoint" => {
+            let first = v.strip_prefix("/v1/").unwrap_or(v);
+            let named_late = first.split(['/', '?']).next().unwrap_or("").contains('$');
+            let class = dangerous_endpoint(v);
+            (named_late || matches!(class, Some("agents" | "jacks" | "auth")))
+                .then(|| v.to_owned())
+        }
+        "device" => DANGEROUS_DEVICE.contains(&v).then(|| format!("device:{v}")),
+        "auth" => Some(v.to_owned()),
+        _ => None,
+    }
+}
+
+/// The outward things element `el` reaches as it draws (decision
+/// `mcp-access-levels`): its own tree with what it uses materialized, and
+/// what the inputs it binds make an element it embeds or opens reach that
+/// the element doesn't reach by itself (that element's own reach is its
+/// own write's).
+pub fn outward_reach(objects: &dyn Objects, el: &str) -> Result<BTreeSet<String>, String> {
+    let of = |el: &str, inputs: &Map<String, Value>| {
+        construct_elements::materialize_with(objects, el, inputs).map_err(|e| e.to_string())
+    };
+    let set = |node: &Value| {
+        let mut found = Vec::new();
+        reaches(node, "", "", &mut found);
+        found.iter().filter_map(outward).collect::<BTreeSet<_>>()
+    };
+    let m = of(el, &Map::new())?;
+    let mut out = set(&m.node);
+    for e in m.edges.iter().filter(|e| !e.bind.is_empty()) {
+        let Some(t) = e.el.as_deref().filter(|t| objects.object(t).is_some()) else {
+            continue;
+        };
+        let bound = set(&of(t, &e.bind)?.node);
+        let alone = of(t, &Map::new())
+            .map(|m| set(&m.node))
+            .unwrap_or_default();
+        out.extend(bound.difference(&alone).cloned());
+    }
+    Ok(out)
 }
 
 fn add(out: &mut Vec<Reach>, kind: &'static str, value: &str, element: &str, at: String) {
@@ -517,6 +569,14 @@ mod tests {
         assert_eq!(
             dangerous_endpoint(crate::call_log::UNDO_PATH),
             Some("construct")
+        );
+        assert_eq!(
+            dangerous_endpoint("/v1/connected-apps/access"),
+            Some("auth")
+        );
+        assert_eq!(
+            dangerous_endpoint("/v1/connected-apps/revoke"),
+            Some("auth")
         );
     }
 
