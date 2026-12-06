@@ -273,17 +273,12 @@ impl Browser {
         .await
         .unwrap_or_else(|_| Err(fail("the page took too long to render")));
         running.close().await;
-        let refused = proxy.refused();
         drop(proxy);
-        match (r, refused) {
-            // A page that failed after the proxy refused a host outside the
-            // call's limit (a redirect there) failed for that reason, not
-            // for its site: no block is recorded.
-            (Err(_), Some(why)) => Err(fail(why)),
-            (Err(e), None) if e.message.contains("ERR_PROXY_CONNECTION_FAILED") => {
+        match r {
+            Err(e) if e.message.contains("ERR_PROXY_CONNECTION_FAILED") => {
                 Err(stray_fence(Path::new(NFT)).await.unwrap_or(e))
             }
-            (r, _) => r,
+            r => r,
         }
     }
 
@@ -894,12 +889,21 @@ async fn drive(cdp: &Cdp, url: &str, opts: &Options) -> Result<String, FetchErro
     )
     .await?;
     let nav = cdp.call(s, "Page.navigate", json!({ "url": url })).await?;
+    let frame = nav["frameId"].as_str().unwrap_or("").to_owned();
+    let mut events = cdp.events.lock().await;
     if let Some(e) = nav["errorText"].as_str().filter(|e| !e.is_empty()) {
+        // A redirect off a scoped call's hosts fails at the proxy: say so,
+        // rather than as the site's failure.
+        while let Ok(ev) = events.try_recv() {
+            if ev["sessionId"].as_str() == Some(session.as_str())
+                && let Some(why) = off_limits(&ev, &frame)
+            {
+                return Err(fail(why));
+            }
+        }
         return Err(fail(format!("the browser could not load the page ({e})")));
     }
-    let frame = nav["frameId"].as_str().unwrap_or("").to_owned();
 
-    let mut events = cdp.events.lock().await;
     let mut inflight: HashSet<String> = HashSet::new();
     let mut loaded = false;
     let mut status: Option<u16> = None;
@@ -940,12 +944,7 @@ async fn drive(cdp: &Cdp, url: &str, opts: &Options) -> Result<String, FetchErro
             "Network.requestWillBeSent" => {
                 inflight.insert(p["requestId"].as_str().unwrap_or("").to_owned());
                 last_activity = Instant::now();
-                if main_doc
-                    && let Some(why) = p["request"]["url"]
-                        .as_str()
-                        .and_then(|u| reqwest::Url::parse(u).ok())
-                        .and_then(|u| u.host_str().and_then(pod_core::grant::fetch_refusal))
-                {
+                if let Some(why) = off_limits(&ev, &frame) {
                     // A redirect or a script navigation off a scoped call's
                     // hosts: not followed (the proxy refuses it too).
                     return Err(fail(why));
@@ -1041,6 +1040,21 @@ async fn shows(cdp: &Cdp, session: Option<&str>, selector: &str) -> Result<bool,
     Ok(r["result"]["value"].as_bool().unwrap_or(false))
 }
 
+/// Why `ev` is refused, when it is the page navigating (a redirect, a
+/// script) to a host outside a scoped call's fetch limit
+/// ([`pod_core::grant::fetch_refusal`]).
+fn off_limits(ev: &Value, frame: &str) -> Option<String> {
+    let p = &ev["params"];
+    if ev["method"] != "Network.requestWillBeSent"
+        || p["type"] != "Document"
+        || p["frameId"].as_str() != Some(frame)
+    {
+        return None;
+    }
+    let url = reqwest::Url::parse(p["request"]["url"].as_str()?).ok()?;
+    pod_core::grant::fetch_refusal(url.host_str()?)
+}
+
 /// The proxy every request of the browser goes through: public addresses
 /// only (unless allowed), ports 80 and 443, [`MAX_TRAFFIC`] bytes, and
 /// under a scoped call's fetch limit only its hosts
@@ -1048,8 +1062,8 @@ async fn shows(cdp: &Cdp, session: Option<&str>, selector: &str) -> Result<bool,
 mod proxy {
     use std::collections::BTreeSet;
     use std::net::SocketAddr;
+    use std::sync::Arc;
     use std::sync::atomic::{AtomicU64, Ordering};
-    use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
     use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -1067,8 +1081,6 @@ mod proxy {
     pub struct Proxy {
         pub addr: SocketAddr,
         task: tokio::task::JoinHandle<()>,
-        /// Why the first host refused for the fetch limit was refused.
-        refused: Arc<Mutex<Option<String>>>,
     }
 
     impl Drop for Proxy {
@@ -1088,8 +1100,6 @@ mod proxy {
             let listener = TcpListener::bind(("127.0.0.1", port)).await?;
             let addr = listener.local_addr()?;
             let traffic = Arc::new(AtomicU64::new(0));
-            let refused = Arc::new(Mutex::new(None));
-            let why = refused.clone();
             let task = tokio::spawn(async move {
                 // Aborting this task drops the set, which aborts every
                 // connection.
@@ -1097,35 +1107,23 @@ mod proxy {
                 while let Ok((s, _)) = listener.accept().await {
                     conns.spawn(pod_core::grant::with_fetch_limit(
                         limit.clone(),
-                        serve(s, allow_private, traffic.clone(), why.clone()),
+                        serve(s, allow_private, traffic.clone()),
                     ));
                     while conns.try_join_next().is_some() {}
                 }
             });
-            Ok(Self {
-                addr,
-                task,
-                refused,
-            })
-        }
-
-        /// Why a host was refused for the fetch limit, if one was.
-        pub fn refused(&self) -> Option<String> {
-            self.refused.lock().ok()?.clone()
+            Ok(Self { addr, task })
         }
     }
 
-    /// Whether the fetch limit refuses `host` (noting why, once).
-    fn off_limits(host: &str, refused: &Mutex<Option<String>>) -> bool {
+    /// Whether the fetch limit refuses `host`.
+    fn off_limits(host: &str) -> bool {
         let host = host.trim_start_matches('[').trim_end_matches(']');
-        let Some(why) = pod_core::grant::fetch_refusal(host) else {
-            return false;
-        };
-        tracing::debug!(target: "browser", %host, "refused: outside the call's fetch limit");
-        if let Ok(mut r) = refused.lock() {
-            r.get_or_insert(why);
+        let refused = pod_core::grant::fetch_refusal(host).is_some();
+        if refused {
+            tracing::debug!(target: "browser", %host, "refused: outside the call's fetch limit");
         }
-        true
+        refused
     }
 
     fn find_end(buf: &[u8]) -> Option<usize> {
@@ -1134,12 +1132,7 @@ mod proxy {
 
     /// One connection of the browser: a `CONNECT` tunnel (https, wss) or
     /// one plain `http://` request.
-    async fn serve(
-        mut client: TcpStream,
-        allow_private: bool,
-        traffic: Arc<AtomicU64>,
-        refused: Arc<Mutex<Option<String>>>,
-    ) {
+    async fn serve(mut client: TcpStream, allow_private: bool, traffic: Arc<AtomicU64>) {
         let mut buf = Vec::new();
         let mut chunk = [0u8; 4096];
         let end = loop {
@@ -1174,7 +1167,7 @@ mod proxy {
             let Some((host, port)) = split_host_port(target) else {
                 return refuse(client).await;
             };
-            if off_limits(&host, &refused) {
+            if off_limits(&host) {
                 return refuse(client).await;
             }
             let Some(up) = open(&host, port, allow_private).await else {
@@ -1195,7 +1188,7 @@ mod proxy {
             let (Some(host), Some(port)) = (url.host_str(), url.port_or_known_default()) else {
                 return refuse(client).await;
             };
-            if url.scheme() != "http" || off_limits(host, &refused) {
+            if url.scheme() != "http" || off_limits(host) {
                 return refuse(client).await;
             }
             let Some(mut up) = open(host, port, allow_private).await else {
@@ -1356,7 +1349,7 @@ mod proxy {
 
         /// Under a scoped call's fetch limit the browser's requests reach
         /// only its hosts, however the page asks (a redirect, a script, a
-        /// tunnel), and the proxy says why it refused.
+        /// tunnel).
         #[tokio::test]
         async fn a_fetch_limit_holds_the_browsers_requests() {
             let (allowed, allowed_hits) = counting_server().await;
@@ -1371,7 +1364,6 @@ mod proxy {
             .await;
             assert!(ok.contains("200"), "{ok}");
             assert_eq!(allowed_hits.load(Ordering::Relaxed), 1);
-            assert_eq!(proxy.refused(), None);
 
             let plain = ask(
                 proxy.addr,
@@ -1388,11 +1380,6 @@ mod proxy {
             .await;
             assert!(tunnel.contains("403"), "{tunnel}");
             assert_eq!(other_hits.load(Ordering::Relaxed), 0);
-            let why = proxy.refused().unwrap();
-            assert!(
-                why.contains("127.0.0.1 isn't a site the pod's screens use"),
-                "{why}"
-            );
 
             // Without a limit (an owner's own fetch) it reaches both.
             let free = Proxy::start(0, true, None).await.unwrap();
