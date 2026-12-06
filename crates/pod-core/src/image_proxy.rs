@@ -686,6 +686,40 @@ mod tests {
         assert_eq!(body(r).await.as_ref(), &[1, 2, 3]);
     }
 
+    /// An image one pod fetched is not a hit for another: each answers from
+    /// its own cache, so a fast answer tells a pod's user nothing about what
+    /// other pods on the server viewed.
+    #[tokio::test]
+    async fn one_pods_cached_image_is_not_a_hit_for_another() {
+        use std::sync::atomic::Ordering;
+        let (url, hits) = origin().await;
+        let url = reqwest::Url::parse(&url).unwrap();
+        let client = crate::net::OutboundClient::builder(Duration::from_secs(5))
+            .private(true)
+            .build();
+        let dir = tempfile::tempdir().unwrap();
+        let open = |pod: &str| {
+            Arc::new(ImageCache::open(
+                dir.path().join(pod).join(CACHE_DIR),
+                POD_CACHE_BYTES,
+            ))
+        };
+        let (a, b) = (open("a"), open("b"));
+        let t0 = 1_000_000;
+        for (cache, asked) in [(&a, 1), (&a, 1), (&b, 2), (&b, 2)] {
+            let r = fetch(
+                Some((cache.clone(), POD_CACHE_BYTES)),
+                &client,
+                url.clone(),
+                t0,
+            )
+            .await;
+            assert_eq!(r.status(), StatusCode::OK);
+            assert_eq!(hits.load(Ordering::SeqCst), asked);
+        }
+        assert_eq!((a.len(), b.len()), (1, 1));
+    }
+
     #[test]
     fn a_proxied_image_runs_nothing_opened_on_its_own() {
         let r = image_response("image/png", vec![1, 2, 3]);
