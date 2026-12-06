@@ -151,12 +151,7 @@ impl Script {
     }
 }
 
-fn free_addr() -> SocketAddr {
-    TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-}
+use crate::ports::free_addr;
 
 fn temp_dir(tag: &str) -> PathBuf {
     let nanos = SystemTime::now()
@@ -291,6 +286,9 @@ fn failing_also_expression_changes_nothing() {
     let dir = temp_dir("badalso");
     seed_cache(&dir, &bundle(false, 5));
     let engine = engine(&dir, &format!("http://{}", free_addr()), fast_config());
+    // Its first fetch fails and says so (`online_known`): after that, only
+    // the dispatch could change the snapshot.
+    wait_until("known offline", || engine.snapshot().online_known);
     let before = engine.snapshot();
     engine.dispatch(
         r#"{"intent":"action.mutation.optimistic","entity_uri":"pixelfed://posts/1","field":"is_liked","value_expr":"!entity.is_liked","rollback_value":false,"endpoint":"/x","payload":{},"also":[{"field":"like_count","value_expr":"!entity.missing"}]}"#,

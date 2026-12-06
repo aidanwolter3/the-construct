@@ -253,6 +253,13 @@ const MIGRATIONS: &[Step] = &[
     // by it and a client picks its own name when it registers. The oldest
     // keeps its name; later ones become "Claude (2)", "Claude (3)".
     Step::rust("mcp_labels_unique", unique_mcp_labels),
+    // 18 (decision `public-link-embeds`): the sites whose pages may frame a
+    // public link's page (`?embed=1`), as a JSON list of origins; none: any
+    // site's.
+    Step::sql(
+        "public_copies_embed_origins",
+        "ALTER TABLE public_copies ADD COLUMN embed_origins TEXT;",
+    ),
 ];
 
 /// The longest label part kept before a " (n)" suffix, so that a label stays

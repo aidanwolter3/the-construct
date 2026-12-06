@@ -5630,6 +5630,27 @@ impl Laid {
         out
     }
 
+    /// The viewport height that shows the page whole, with nothing left to
+    /// scroll: the tallest scrolling view's content in place of its
+    /// height, so a page drawn in another site's frame (decision
+    /// `public-link-embeds`) can ask for it. Without a scrolling view, the
+    /// viewport's height.
+    pub fn fitted_height(&self) -> f32 {
+        let tallest = self
+            .elems
+            .iter()
+            .filter(|e| e.scrolls)
+            .filter_map(|e| {
+                let h = self.tree.layout(e.node).ok()?.size.height;
+                Some((h, self.content_height(e)))
+            })
+            .max_by(|a, b| a.0.total_cmp(&b.0));
+        match tallest {
+            Some((h, content)) => (self.viewport.height + content - h).max(1.0),
+            None => self.viewport.height,
+        }
+    }
+
     /// How tall the root's content is (a bar laid out on its own).
     pub fn used_height(&self) -> f32 {
         self.content_height(&self.elems[self.root])
@@ -6466,6 +6487,28 @@ mod tests {
         assert_eq!(whole.scroll_max, fresh.scroll_max);
         let end: BTreeMap<String, f32> = [("root".to_owned(), fresh.scroll_max["root"])].into();
         assert_eq!(whole.emit(&end).semantics, fresh.emit(&end).semantics);
+    }
+
+    /// Decision `public-link-embeds`: the height that shows a page whole is
+    /// its scrolling view's content in place of its height, taller than the
+    /// view for a long list, shorter for a short one.
+    #[test]
+    fn the_fitted_height_shows_the_page_whole() {
+        let (empty, layouts, top) = (BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
+        let view = Viewport::PHONE.height;
+        let (root, data) = long_list(120, true);
+        let long = SceneBuilder::new()
+            .layout(&input(&root, &data, &top, &empty, &layouts))
+            .unwrap();
+        assert!(long.scroll_max["root"] > 0.0);
+        assert_eq!(long.fitted_height(), view + long.scroll_max["root"]);
+        let (root, data) = long_list(2, true);
+        let short = SceneBuilder::new()
+            .layout(&input(&root, &data, &top, &empty, &layouts))
+            .unwrap();
+        assert_eq!(short.scroll_max["root"], 0.0);
+        assert!(short.fitted_height() < view, "{}", short.fitted_height());
+        assert!(short.fitted_height() > 0.0);
     }
 
     #[test]

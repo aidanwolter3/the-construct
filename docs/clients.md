@@ -83,7 +83,7 @@ CONSTRUCT_WEB=1 CONSTRUCT_OPEN_POD=off cargo run -p server -- serve --pod-code c
 `scripts/web_e2e.sh` does this on a spare port with a throwaway pod and drives the page in Chromium (Playwright): the
 code form, a wrong code, home drawn, the cookie, a reload (which takes the client from the browser's cache), a rebuild
 the next reload picks up, signing in to the fake Pixelfed from Settings, a phone-sized window and logging out; then a
-public link and the owner's own site. CI's `web` job runs it, and an uncaught error in the page (a panic) fails it. The
+public link, a public link framed by a page of another origin, and the owner's own site. CI's `web` job runs it, and an uncaught error in the page (a panic) fails it. The
 tests tap by name: the client answers `window.constructFind(target)` (a simulator target, its text or `tag:<id>`)
 with the centre of what it draws there, in CSS pixels, so a tap follows a redesign of the screen.
 
@@ -142,6 +142,19 @@ with the centre of what it draws there, in CSS pixels, so a tap follows a redesi
   copy carries pushes it from the copy, with the row's params, and Back (Escape, or the browser's) returns; a link a layout opens
   (`action.link.open`) opens in a new tab. `construct_render::public::session` builds the page's session and reads
   every copy format a server has served.
+- **Embeds of public links** (decision [`public-link-embeds`](decisions/public-link-embeds.md)): `/s/<link>?embed=1`
+  (or `/<handle>/<slug>?embed=1`) is the same page for a frame in another website: no page background or loading
+  text, the canvas at the frame's width, a vertical wheel or swipe scrolling the website, screens that leave the
+  website's history alone, and the height that shows the top screen whole posted to the website
+  (`{construct: "size", height}`) whenever it changes. It is the only page another site may frame: its CSP has
+  `frame-ancestors *`, or only the sites the owner listed (`share_publicly {embed_origins}`); every other page keeps
+  `frame-ancestors 'none'` and `X-Frame-Options: DENY`. `share_publicly` (and `list_public_links`, while the page's
+  address is known) answers the snippet to paste, which loads the server's `/embed.js` to size the frame:
+
+  ```html
+  <iframe src="https://pod.example/s/pub-…?embed=1" title="Recipes" data-construct-embed loading="lazy"
+    style="width:100%;border:0"></iframe><script src="https://pod.example/embed.js" async></script>
+  ```
 - **Not yet**: drags of cards, pagers and sheets; photo picking; notifications and an offline cache; screen readers
   (the canvas has no accessibility tree yet). It sends the features it can draw minus `media_picker` and
   `device_notification_permission`, so the pod serves older versions without them.
