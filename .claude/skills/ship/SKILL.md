@@ -90,7 +90,7 @@ One short message, outcome first:
 - the PR isn't this session's (another session or person owns it);
 - a check is still red or pending, or a required screenshot is missing.
 - the diff touches a path in `.github/CODEOWNERS` (`.github/`, `deploy/`, `plugins/`, `.claude/`, `.claude-plugin/`,
-  `CLAUDE.md`, the signing and cloud setup scripts; check with `git diff --name-only origin/main...HEAD`): those
+  `CLAUDE.md`, the signing script; check with `git diff --name-only origin/main...HEAD`): those
   paths run CI, deploy staging, sign releases or steer agent sessions, and branch protection requires the
   developer's review for them (decision `protected-paths-and-environments`). Don't merge, even when the
   developer's request asked for the change: open the PR, get it green, ask the developer to review it, and stay

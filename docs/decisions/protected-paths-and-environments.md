@@ -14,8 +14,8 @@ leaving it to the `ship` skill's text (agents follow it, but nothing enforces it
 Decision: the developer reviews only the paths that run CI, deploy, sign or steer agents; the secrets move where
 only `main` and release tags can read them.
 
-- **`.github/CODEOWNERS`** lists `.github/`, `deploy/`, `plugins/`, `.claude/`, `.claude-plugin/`, `CLAUDE.md`,
-  `scripts/android_sign.sh` and `scripts/cloud_setup.sh`, owned by the developer. Branch protection on `main`
+- **`.github/CODEOWNERS`** lists `.github/`, `deploy/`, `plugins/`, `.claude/`, `.claude-plugin/`, `CLAUDE.md` and
+  `scripts/android_sign.sh`, owned by the developer. Branch protection on `main`
   requires the `rust`, `audit`, `android` and `web` checks, a pull request, and Code Owner review, so a PR touching
   those paths waits for the developer's approval and everything else still merges on green.
 - **Environments**: the deploy jobs (`ci.yml` `deploy`, `fake-pixelfed.yml` `deploy`) run in `staging`, deployable
@@ -30,3 +30,10 @@ only `main` and release tags can read them.
 The settings half (branch protection, the Environments, moving the secrets, the deploy token) is the developer's
 in GitHub and Fly settings: a session can't change them. Until it is done the files here change nothing: the jobs
 use Environments GitHub creates on first use, with no rules, and still read the repository secrets.
+
+## Update 2026-12-06: `scripts/cloud_setup.sh` is no longer protected
+
+The developer took `scripts/cloud_setup.sh` off the list so its changes merge on green checks like other scripts.
+It only sets up a cloud session's own container (toolchains, caches); it runs no CI, deploys nothing and holds no
+secret. The cost: a change to it (a download it runs, say) ships without the developer reading it first, and the
+next cloud session runs it. The CI image's pinned toolchain (`.github/ci/Dockerfile`) stays protected.
