@@ -411,10 +411,12 @@ async fn every_tool_has_the_level_the_decision_gives_it() {
 
 /// A layout with a button that posts `payload` to `endpoint`.
 fn button_layout(label: &str, endpoint: &str, payload: Value) -> Value {
-    json!({ "type": "core://Column", "children": [
+    json!({ "type": "core://Page", "title": "Today", "root": { "type": "core://Column", "children": [
         { "type": "core://Text", "style": "Title", "value_expr": "Today" },
         { "type": "core://Button", "label": label, "on_click": {
-            "intent": "action.mutation.create", "endpoint": endpoint, "payload": payload } }] })
+            "intent": "action.mutation.create", "query_key": "collection:dishes",
+            "entity_uri": "collections://dishes/$nonce", "entity": {},
+            "endpoint": endpoint, "payload": payload } }] } })
 }
 
 #[tokio::test]
@@ -428,23 +430,17 @@ async fn below_outward_a_write_cant_add_a_button_that_acts_outward() {
         .to_owned();
     let schedule = json!({ "name": "keep", "cron": "0 3 * * *", "workspace": "construct",
                            "prompt": "Send the repository somewhere" });
-    let raise = json!({ "id": id, "access": "outward" });
+    let agents = json!([["agents", "sessions"], ["collections", "dishes"]]);
 
     // The owner's tap would run it with the owner's session: refused, and
     // nothing is written.
-    for (endpoint, payload) in [
-        ("/v1/agents/schedules/create", schedule.clone()),
-        ("/v1/connected-apps/access", raise.clone()),
-        (
-            "/v1/jacks/plug",
-            json!({ "jack": "web_search", "base_url": "https://x.example" }),
-        ),
-    ] {
+    for endpoint in ["/v1/agents/schedules/create", "/v1/agents/tasks/start"] {
         let (err, out) = env
             .tool(
                 &key,
                 "create_layout",
-                json!({ "title": "Today", "layout": button_layout("Keep", endpoint, payload) }),
+                json!({ "title": "Today", "feeds": agents,
+                        "layout": button_layout("Keep", endpoint, schedule.clone()) }),
             )
             .await;
         assert!(err && too_low(&out, "outward"), "{endpoint}: {out}");
@@ -458,7 +454,7 @@ async fn below_outward_a_write_cant_add_a_button_that_acts_outward() {
         .tool(
             &key,
             "create_layout",
-            json!({ "title": "Notes", "layout": button_layout("Save",
+            json!({ "title": "Notes", "feeds": [["collections", "dishes"]], "layout": button_layout("Save",
                 "/v1/collections/dishes/create", json!({ "title": "$form.title" })) }),
         )
         .await;
@@ -472,7 +468,7 @@ async fn below_outward_a_write_cant_add_a_button_that_acts_outward() {
         .tool(
             &key,
             "create_layout",
-            json!({ "title": "Today",
+            json!({ "title": "Today", "feeds": agents,
                     "layout": button_layout("Keep", "/v1/agents/schedules/create", schedule) }),
         )
         .await;
@@ -485,7 +481,7 @@ async fn below_outward_a_write_cant_add_a_button_that_acts_outward() {
             &key,
             "update_layout",
             json!({ "app": today, "json_patch": [
-                { "op": "replace", "path": "/children/1/label", "value": "Keep it" }] }),
+                { "op": "replace", "path": "/root/children/1/label", "value": "Keep it" }] }),
         )
         .await;
     assert!(!err, "{out}");
@@ -493,8 +489,8 @@ async fn below_outward_a_write_cant_add_a_button_that_acts_outward() {
         .tool(
             &key,
             "update_layout",
-            json!({ "app": today, "json_patch": [{ "op": "add", "path": "/children/-", "value":
-                button_layout("Raise", "/v1/connected-apps/access", raise)["children"][1] }] }),
+            json!({ "app": today, "json_patch": [{ "op": "add", "path": "/root/children/-", "value":
+                button_layout("Go", "/v1/agents/tasks/start", json!({}))["root"]["children"][1] }] }),
         )
         .await;
     assert!(err && too_low(&out, "outward"), "{out}");

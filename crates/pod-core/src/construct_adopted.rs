@@ -182,8 +182,7 @@ fn outward(r: &Reach) -> Option<String> {
             let first = v.strip_prefix("/v1/").unwrap_or(v);
             let named_late = first.split(['/', '?']).next().unwrap_or("").contains('$');
             let class = dangerous_endpoint(v);
-            (named_late || matches!(class, Some("agents" | "jacks" | "auth")))
-                .then(|| v.to_owned())
+            (named_late || matches!(class, Some("agents" | "jacks" | "auth"))).then(|| v.to_owned())
         }
         "device" => DANGEROUS_DEVICE.contains(&v).then(|| format!("device:{v}")),
         "auth" => Some(v.to_owned()),
@@ -212,9 +211,7 @@ pub fn outward_reach(objects: &dyn Objects, el: &str) -> Result<BTreeSet<String>
             continue;
         };
         let bound = set(&of(t, &e.bind)?.node);
-        let alone = of(t, &Map::new())
-            .map(|m| set(&m.node))
-            .unwrap_or_default();
+        let alone = of(t, &Map::new()).map(|m| set(&m.node)).unwrap_or_default();
         out.extend(bound.difference(&alone).cloned());
     }
     Ok(out)
@@ -578,6 +575,36 @@ mod tests {
             dangerous_endpoint("/v1/connected-apps/revoke"),
             Some("auth")
         );
+    }
+
+    #[test]
+    fn outward_takes_agents_jacks_auth_and_late_named_endpoints() {
+        let r = |kind: &'static str, v: &str| Reach {
+            kind,
+            value: v.into(),
+            element: String::new(),
+            at: String::new(),
+        };
+        for (kind, v) in [
+            ("endpoint", "/v1/agents/schedules/create"),
+            ("endpoint", "/v1/jacks/plug"),
+            ("endpoint", "/v1/connected-apps/access"),
+            ("endpoint", "/v1/connected-apps/revoke"),
+            ("endpoint", "/v1/$item.kind/start"),
+            ("device", "leave_pod"),
+            ("auth", "action.auth.sign_in"),
+        ] {
+            assert!(outward(&r(kind, v)).is_some(), "{kind} {v}");
+        }
+        for (kind, v) in [
+            ("endpoint", "/v1/collections/chores/create"),
+            ("endpoint", "/v1/collections/chores/delete"),
+            ("endpoint", "/v1/edit-groups/revert"),
+            ("device", "open_url"),
+            ("reads", "/v1/agents/sessions"),
+        ] {
+            assert!(outward(&r(kind, v)).is_none(), "{kind} {v}");
+        }
     }
 
     #[test]
