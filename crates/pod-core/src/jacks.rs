@@ -288,6 +288,37 @@ pub fn config(store: &Store, id: &str) -> Option<Map<String, Value>> {
     Some(out)
 }
 
+/// Seal (again) every stored jack secret that is plaintext or sealed with an
+/// older key, under the store's current key. Runs when a pod opens; values
+/// that don't open are left as they are. Returns how many rows changed.
+pub fn reseal(store: &Store) -> rusqlite::Result<usize> {
+    let secrets = store.secrets().clone();
+    if !secrets.enabled() {
+        return Ok(0);
+    }
+    store.transaction(|tx| {
+        let rows: Vec<(String, String)> = {
+            let mut st = tx.prepare("SELECT id, secrets FROM jacks")?;
+            st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<_>>()?
+        };
+        let mut done = 0;
+        for (id, stored) in rows {
+            let Ok(Value::Object(mut map)) = serde_json::from_str::<Value>(&stored) else {
+                continue;
+            };
+            if secrets.reseal_map(&mut map, |k| secret_context(&id, k)) {
+                tx.execute(
+                    "UPDATE jacks SET secrets = ?2 WHERE id = ?1",
+                    params![id, Value::Object(map).to_string()],
+                )?;
+                done += 1;
+            }
+        }
+        Ok(done)
+    })
+}
+
 /// Why a plug or unplug was refused.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Refusal {

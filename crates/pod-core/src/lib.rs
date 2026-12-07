@@ -222,6 +222,9 @@ impl AppState {
                 .migrate_adapter(a.name(), a.migrations())
                 .map_err(|e| format!("migrating the '{}' adapter's tables: {e}", a.name()))?;
         }
+        // The core's sealed values, as each source's `on_open` does its own.
+        jacks::reseal(&store).map_err(|e| format!("sealing jack secrets: {e}"))?;
+        mcp_servers::reseal(&store).map_err(|e| format!("sealing MCP server secrets: {e}"))?;
         for a in catalog.adapters() {
             a.on_open(&store)
                 .map_err(|e| format!("opening the '{}' adapter's data: {e}", a.name()))?;
@@ -1147,6 +1150,96 @@ pub fn parse_json_body(headers: &HeaderMap, body: &Bytes) -> Result<Value, ApiEr
             json!({ "error": "invalid_json", "detail": e.to_string() }),
         )
     })
+}
+
+#[cfg(test)]
+mod reseal_tests {
+    use super::*;
+    use crate::secrets::Secrets;
+
+    fn raw(store: &Store) -> (String, String) {
+        store
+            .with_conn(|c| {
+                Ok::<_, rusqlite::Error>((
+                    c.query_row(
+                        "SELECT secrets FROM jacks WHERE id = 'web_search'",
+                        [],
+                        |r| r.get(0),
+                    )?,
+                    c.query_row(
+                        "SELECT secrets FROM mcp_servers WHERE name = 'docs'",
+                        [],
+                        |r| r.get(0),
+                    )?,
+                ))
+            })
+            .unwrap()
+    }
+
+    fn mcp_token(store: &Store) -> String {
+        let v: Value = serde_json::from_str(&raw(store).1).unwrap();
+        store
+            .secrets()
+            .open("mcp_servers:docs:token", v["token"].as_str().unwrap())
+            .unwrap()
+    }
+
+    fn open(path: &std::path::Path, keys: &[[u8; 32]]) -> Pod {
+        let store = Store::open(path)
+            .unwrap()
+            .with_secrets(Secrets::from_keys(keys));
+        Arc::new(AppState::new(store, vec![]))
+    }
+
+    /// Jack and MCP server secrets written without a key are sealed when the
+    /// pod opens with one, and sealed again under a new key on rotation, so
+    /// they still open once the old key is dropped.
+    #[test]
+    fn opening_a_pod_seals_core_secrets_under_the_current_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("server.db");
+        {
+            let s = Store::open(&path).unwrap().with_secrets(Secrets::none());
+            let spec = jacks::core_jacks()
+                .into_iter()
+                .find(|j| j.id == jacks::WEB_SEARCH)
+                .unwrap();
+            let values = json!({"provider": "brave", "api_key": "k-123"});
+            jacks::plug(&s, &spec, values.as_object().unwrap(), 1).unwrap();
+            s.with_conn(|c| {
+                c.execute(
+                    "INSERT INTO mcp_servers (name, url, auth, secrets, state, created_at, updated_at)
+                     VALUES ('docs', 'https://docs.example/mcp', 'token',
+                             '{\"token\":\"t-456\"}', 'connected', 1, 1)",
+                    [],
+                )
+            })
+            .unwrap();
+            let (jack, mcp) = raw(&s);
+            assert!(jack.contains("k-123") && mcp.contains("t-456"));
+        }
+
+        let pod = open(&path, &[[1; 32]]);
+        let (jack, mcp) = raw(&pod.store);
+        assert!(!jack.contains("k-123") && !mcp.contains("t-456"));
+        assert_eq!(
+            jacks::config(&pod.store, jacks::WEB_SEARCH).unwrap()["api_key"],
+            json!("k-123")
+        );
+        assert_eq!(mcp_token(&pod.store), "t-456");
+        let sealed_old = raw(&pod.store);
+        drop(pod);
+
+        let rotated = raw(&open(&path, &[[2; 32], [1; 32]]).store);
+        assert_ne!(rotated.0, sealed_old.0);
+        assert_ne!(rotated.1, sealed_old.1);
+        let pod = open(&path, &[[2; 32]]);
+        assert_eq!(
+            jacks::config(&pod.store, jacks::WEB_SEARCH).unwrap()["api_key"],
+            json!("k-123")
+        );
+        assert_eq!(mcp_token(&pod.store), "t-456");
+    }
 }
 
 #[cfg(test)]

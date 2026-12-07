@@ -461,6 +461,12 @@ impl Source for CollectionsAdapter {
         db::MIGRATIONS
     }
 
+    fn on_open(&self, store: &pod_core::store::Store) -> Result<(), String> {
+        fill::reseal_secrets(store)
+            .map(|_| ())
+            .map_err(|e| format!("sealing stored secrets: {e}"))
+    }
+
     fn manifest(&self) -> SourceManifest {
         MANIFEST
     }
