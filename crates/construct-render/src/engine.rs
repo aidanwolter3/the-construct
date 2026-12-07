@@ -1194,9 +1194,16 @@ impl FileStore {
             use std::os::unix::fs::OpenOptionsExt;
             opts.mode(0o600);
         }
-        let result = opts
-            .open(&self.file)
-            .and_then(|mut f| std::io::Write::write_all(&mut f, text.as_bytes()));
+        // The mode above only applies when the file is created: a file
+        // already there keeps its own, so tighten it before writing.
+        let result = opts.open(&self.file).and_then(|mut f| {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+            }
+            std::io::Write::write_all(&mut f, text.as_bytes())
+        });
         if let Err(e) = result {
             eprintln!("construct-render: {}: {e}", self.file.display());
         }
@@ -1247,6 +1254,21 @@ pub fn desktop_store(dir: Option<&Path>) -> Arc<dyn SecureStore> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn file_store_makes_an_existing_file_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("secure.json");
+        std::fs::write(&path, "{}").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let store = FileStore::new(path.clone());
+        store.set("session", "secret");
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        assert_eq!(store.get("session").as_deref(), Some("secret"));
+    }
 
     fn snap(online: bool, pending: u32, sync: Value) -> StateSnapshot {
         StateSnapshot {
