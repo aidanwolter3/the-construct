@@ -1160,7 +1160,7 @@ mod reseal_tests {
     fn raw(store: &Store) -> (String, String) {
         store
             .with_conn(|c| {
-                Ok((
+                Ok::<_, rusqlite::Error>((
                     c.query_row(
                         "SELECT secrets FROM jacks WHERE id = 'web_search'",
                         [],
@@ -1227,11 +1227,13 @@ mod reseal_tests {
             json!("k-123")
         );
         assert_eq!(mcp_token(&pod.store), "t-456");
+        let sealed_old = raw(&pod.store);
         drop(pod);
 
-        let first = raw(&open(&path, &[[2; 32], [1; 32]]).store);
+        let rotated = raw(&open(&path, &[[2; 32], [1; 32]]).store);
+        assert_ne!(rotated.0, sealed_old.0);
+        assert_ne!(rotated.1, sealed_old.1);
         let pod = open(&path, &[[2; 32]]);
-        assert_ne!(raw(&pod.store), first);
         assert_eq!(
             jacks::config(&pod.store, jacks::WEB_SEARCH).unwrap()["api_key"],
             json!("k-123")
