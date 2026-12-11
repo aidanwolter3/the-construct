@@ -189,6 +189,21 @@ pub fn extract(
     Ok(rows)
 }
 
+/// [`extract`] on the runtime's blocking threads: parsing a large page takes
+/// long enough on a small machine to stall every other request of the
+/// server, its health check included, if it runs on an async worker.
+pub async fn extract_blocking(
+    spec: &Spec,
+    body: &str,
+    base: &str,
+    map: &[(String, String)],
+) -> Result<Vec<Map<String, Value>>, String> {
+    let (spec, body, base, map) = (spec.clone(), body.to_owned(), base.to_owned(), map.to_vec());
+    tokio::task::spawn_blocking(move || extract(&spec, &body, &base, &map))
+        .await
+        .map_err(|e| format!("reading the page failed: {e}"))?
+}
+
 /// The text of a constant map value (`=<text>`), or `None` for a path.
 pub fn constant(v: &str) -> Option<&str> {
     v.trim_start().strip_prefix('=').map(str::trim)
