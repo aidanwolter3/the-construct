@@ -57,7 +57,7 @@ from home's feeds (a new home element without them), so home's scope holds no fe
 
 - **Validation.** Every write is checked against the sources of home's feeds: a layout may only bind query keys
   those feeds fill and call the data paths and endpoints their manifests declare. Errors name a JSON pointer and
-  what is allowed. Limits: 50 layouts, 256 KiB per layout.
+  what is allowed. Limits: 500 layouts, 256 KiB per layout.
 - **Source status.** The root gets a `core://sources/<source>` entity per source, `{title, signed_in, error?}`, so a
   layout can say when a source is signed out or failing (`${core://sources/pixelfed#signed_in}`). A layout signs in
   with `action.device` `sign_in` (`id`: a provider from `local:providers`; `value`: another server, e.g.

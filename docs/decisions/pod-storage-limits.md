@@ -64,3 +64,7 @@ has the most hits, so it is dropped only once every other key has as many, and c
 doesn't reset one's own count. Failing open costs little: a pod code is 256 random bits. Temporary pod creation also
 counts per IPv4 /24 (10 an hour, as per /48), since ten addresses could take all 50 pods for a day. The /24 level stays
 off the pod-code and registration limits, where too many people share one.
+
+**Update (2026-12-11): 500 layouts a pod.** The cap of 50 layouts (`pod_core::layouts::Caps`, temporary pods
+included) filled up on an everyday admin pod. It is now 500. The storage quota above is what bounds a pod's layout
+versions, not the layout count, so the per-table estimate grows but no pod can hold more than its quota.
