@@ -15,6 +15,10 @@ On a loopback address, callers without a pod token use a pod named `dev` (create
 local client work without setup. `GET /healthz` answers `ok`. Data lives in `~/.construct-server` unless
 `CONSTRUCT_DATA_DIR` says otherwise.
 
+Clients call the pod offline when `/healthz` misses three 3-second probes in a row, so nothing may hold up the
+async runtime for long. The server runs at least four async worker threads, more than staging's one CPU, so one
+slow request can't stall the rest, and fillers and the agent's web tools parse fetched pages on blocking threads.
+
 ## Configuration
 
 Everything comes from the environment; empty values count as unset. The chosen Pixelfed instance and the host's

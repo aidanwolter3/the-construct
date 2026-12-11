@@ -532,8 +532,14 @@ impl Tool for FetchTool {
             let crate::fetch::Fetched::Body { bytes, .. } = fetched else {
                 return Err("the page answered nothing".into());
             };
-            let html = String::from_utf8_lossy(&bytes);
-            Ok(page_answer(&self.web.seen, &html, &url))
+            // Parsing a large page is slow on a small machine: off the
+            // async workers, so the server's other requests keep answering.
+            let seen = self.web.seen.clone();
+            tokio::task::spawn_blocking(move || {
+                page_answer(&seen, &String::from_utf8_lossy(&bytes), &url)
+            })
+            .await
+            .map_err(|e| format!("reading the page failed: {e}"))
         })
     }
 }

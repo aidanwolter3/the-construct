@@ -1837,7 +1837,9 @@ async fn run_fetch(
                 rows
             };
             match spec {
-                Some(spec) => web_extract::items::extract(&spec, &body, &page, &pairs).map(scrub),
+                Some(spec) => web_extract::items::extract_blocking(&spec, &body, &page, &pairs)
+                    .await
+                    .map(scrub),
                 None => {
                     let Some(agent) = adapter.agent() else {
                         return Err(NO_AGENT.to_owned());
@@ -2896,7 +2898,9 @@ async fn fill_details(
         };
         let page = String::from_utf8_lossy(&bytes);
         let found_items = match &spec {
-            Some(spec) => web_extract::items::extract(spec, &page, &link, &pairs).ok(),
+            Some(spec) => web_extract::items::extract_blocking(spec, &page, &link, &pairs)
+                .await
+                .ok(),
             None => {
                 let Some(agent) = adapter.agent() else {
                     continue;

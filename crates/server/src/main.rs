@@ -443,8 +443,17 @@ const LOCAL_POD: &str = "local";
 /// Address space, not memory: pages are touched only as far as used.
 const THREAD_STACK: usize = 16 * 1024 * 1024;
 
+/// The fewest async worker threads the server runs. Tokio starts one per
+/// CPU, and staging's VM has one: a single request that holds its worker
+/// (parsing a page, composing a big layout) then stalls every other one,
+/// `/healthz` included, so phones call the pod offline. More threads than
+/// CPUs let the system share the CPU between them instead.
+const MIN_WORKERS: usize = 4;
+
 fn serve(local: LocalPod) -> Result<(), String> {
+    let cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
     tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(cpus.max(MIN_WORKERS))
         .enable_all()
         .thread_stack_size(THREAD_STACK)
         .build()
