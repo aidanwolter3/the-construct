@@ -616,7 +616,7 @@ then follows every deploy, or copy it, which doesn't.
 
 #### The pod's layouts
 
-The agent's layouts are names `c-` plus ten characters, each with a title, an icon and a root node (at most 50
+The agent's layouts are names `c-` plus ten characters, each with a title, an icon and a root node (at most 500
 layouts, 256 KiB each). Home embeds a layout in place (`core://Layout` `Inline`), in a card, or as a sheet or panel
 while a condition holds, and opens others (`action.navigation.open` with a layout: pushed, a sheet, a panel, an
 overlay from any edge). **Home owns the feeds**: it lists the data feeds the pod's layouts may bind, and every write

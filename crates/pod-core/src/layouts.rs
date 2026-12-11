@@ -388,7 +388,7 @@ pub struct Caps {
 impl Default for Caps {
     fn default() -> Self {
         Self {
-            layouts: 50,
+            layouts: 500,
             writes_per_minute: 60,
         }
     }
