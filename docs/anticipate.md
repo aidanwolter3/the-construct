@@ -63,7 +63,7 @@ and times stay), so neither run reads stranger text through the owner's collecti
 titles, Build's journeys) stay, in their envelope. Build's previews and journey walks are drawn the same way: what
 others wrote (a filler's event title, another source's posts, notifications) is drawn as `withheld: written by
 others`, in the node text and the screenshot alike, while the owner's own rows and Claude's stay (decision
-`mcp-grants`). A journey that asserts a stranger's text fails as `data` under the grant; assert the screen's own
+`mcp-grants`), and so do a `range` filler's days and a lookup that copies from either. A journey that asserts a stranger's text fails as `data` under the grant; assert the screen's own
 labels or the owner's rows instead.
 
 What both runs did is in the pod's call log (`call_log`), under each credential's name, refusals included; three

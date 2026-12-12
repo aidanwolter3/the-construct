@@ -34,6 +34,8 @@ pub const REGEX_SIZE_LIMIT: usize = 64 * 1024;
 /// One rule: a row of the lookup's collection.
 #[derive(Debug, Clone)]
 struct Rule {
+    /// The row it is.
+    row_id: String,
     /// The key as normalized text ([`model::cache_key`]).
     norm: String,
     words: Vec<String>,
@@ -185,6 +187,7 @@ impl Rules {
                 None
             };
             out.rules.push(Rule {
+                row_id: r.id.clone(),
                 norm: model::cache_key(&k),
                 words: words(&k),
                 regex,
@@ -205,6 +208,15 @@ impl Rules {
     /// The value of the best rule matching `input`: the longest key, then
     /// the oldest rule.
     pub fn find(&self, input: &str) -> Option<&Value> {
+        self.best(input).map(|r| &r.value)
+    }
+
+    /// The row of the best rule matching `input` ([`Rules::find`]).
+    pub fn find_row(&self, input: &str) -> Option<&str> {
+        self.best(input).map(|r| r.row_id.as_str())
+    }
+
+    fn best(&self, input: &str) -> Option<&Rule> {
         let norm = model::cache_key(input);
         if norm.is_empty() {
             return None;
@@ -226,7 +238,7 @@ impl Rules {
                 best = Some(r);
             }
         }
-        best.map(|r| &r.value)
+        best
     }
 }
 
@@ -391,6 +403,115 @@ pub fn report(conn: &Connection, def: &Definition) -> rusqlite::Result<Vec<Value
     Ok(out)
 }
 
+/// How many lookups [`drawn_writer`] follows into other collections.
+const MAX_HOPS: usize = 3;
+
+/// Who last wrote field `id` of `row` (of `def`, its records `writers`)
+/// beyond the writers `kept` accepts, for withholding what a drawing shows
+/// (`others_fields`): [`db::writer_beyond`], except that a field computed by
+/// one lookup is the writer of what it copied, found through the row it
+/// matched: the first other writer of this row's input, the matched row's
+/// key or its value (itself resolved the same way, up to [`MAX_HOPS`]
+/// collections away). A lookup that matches no row copies nothing. So a
+/// lookup of the owner's own rows, or of a `range` filler's
+/// ([`db::pod_made`]), stays plain, while one of a filler's or a model's
+/// text is still theirs (issue #289).
+pub fn drawn_writer(
+    conn: &Connection,
+    def: &Definition,
+    row: &Map<String, Value>,
+    writers: &std::collections::BTreeMap<String, String>,
+    id: &str,
+    kept: &dyn Fn(&str) -> bool,
+) -> rusqlite::Result<Option<String>> {
+    resolve(conn, def, row, writers, id, kept, 0, &mut Vec::new())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn resolve(
+    conn: &Connection,
+    def: &Definition,
+    row: &Map<String, Value>,
+    writers: &std::collections::BTreeMap<String, String>,
+    id: &str,
+    kept: &dyn Fn(&str) -> bool,
+    hops: usize,
+    seen: &mut Vec<String>,
+) -> rusqlite::Result<Option<String>> {
+    let lookup = def.by_id(id).and_then(|f| match f.compute.as_slice() {
+        [c @ Compute::Lookup { .. }] => Some(c),
+        _ => None,
+    });
+    let (
+        Some(
+            c @ Compute::Lookup {
+                from,
+                collection,
+                key,
+                value,
+                ..
+            },
+        ),
+        true,
+    ) = (lookup, hops < MAX_HOPS)
+    else {
+        return Ok(db::writer_beyond(def, writers, id, kept));
+    };
+    // A record other than the lookup's own (a model's or Claude's hand
+    // edit of the field) is that writer's.
+    if let Some(w) = writers
+        .get(id)
+        .filter(|w| *w != db::WRITER_DERIVED && !kept(w) && !db::pod_made(def, w, id))
+    {
+        return Ok(Some(w.clone()));
+    }
+    let mark = format!("{}#{id}", def.name);
+    if seen.contains(&mark) {
+        return Ok(Some(db::WRITER_DERIVED.to_owned()).filter(|w| !kept(w)));
+    }
+    seen.push(mark);
+    if let Some(w) = resolve(conn, def, row, writers, from, kept, hops, seen)? {
+        return Ok(Some(w));
+    }
+    let input = row
+        .get(from.as_str())
+        .cloned()
+        .or_else(|| def.by_id(from).map(|f| f.empty_value()))
+        .and_then(|v| text_of(&v));
+    let Some(input) = input else {
+        return Ok(None);
+    };
+    let rules = Rules::load(conn, c)?;
+    let Some(matched) = rules.find_row(&input) else {
+        return Ok(None);
+    };
+    let Some((_, other)) = db::latest_def(conn, collection)? else {
+        return Ok(None);
+    };
+    let Some(other_row) = db::row(conn, collection, matched)? else {
+        return Ok(None);
+    };
+    let other_writers = db::row_writers(conn, collection, matched)?;
+    for f in [key, value] {
+        if f == model::ROW_ID {
+            continue;
+        }
+        if let Some(w) = resolve(
+            conn,
+            &other,
+            &other_row.values,
+            &other_writers,
+            f,
+            kept,
+            hops + 1,
+            seen,
+        )? {
+            return Ok(Some(w));
+        }
+    }
+    Ok(None)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -407,6 +528,7 @@ mod tests {
                 words: words(k),
                 regex,
                 value: json!(v),
+                row_id: String::new(),
             });
         }
         out

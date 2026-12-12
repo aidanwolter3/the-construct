@@ -688,11 +688,20 @@ impl Source for CollectionsAdapter {
         }
         let (_, def) = db::latest_def(conn, collection).ok()??;
         let writers = db::row_writers(conn, collection, rest).ok()?;
+        let values = db::row(conn, collection, rest)
+            .ok()
+            .flatten()
+            .map(|r| r.values)
+            .unwrap_or_default();
+        let kept = |w: &str| keep.contains(w);
         let mut out = Vec::new();
         // Through a computed field's sources too: a person's write that
-        // recomputes it clears its own record (`db::writer_of`).
+        // recomputes it clears its own record (`db::writer_of`); a lookup
+        // through the row it matched (`lookup::drawn_writer`).
         for f in &def.fields {
-            if db::writer_beyond(&def, &writers, &f.id, |w| keep.contains(w)).is_none() {
+            let other = lookup::drawn_writer(conn, &def, &values, &writers, &f.id, &kept)
+                .unwrap_or_else(|_| Some(db::WRITER_DERIVED.to_owned()));
+            if other.is_none() {
                 continue;
             }
             for n in std::iter::once(&f.name).chain(&f.aliases) {
