@@ -948,6 +948,33 @@ impl AppState {
         Ok(rendered)
     }
 
+    /// A new top-level post by fixture account `from` (a username), without
+    /// media, at the top of the home timeline (as if someone the signed-in
+    /// account follows just posted). Returns its id.
+    pub fn add_post(&self, from: &str, text: &str) -> Result<String, NotificationError> {
+        let account = self.accounts.get(from.trim()).cloned().ok_or_else(|| {
+            NotificationError::new(StatusCode::BAD_REQUEST, format!("unknown account {from:?}"))
+        })?;
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let mut inner = self.lock();
+        let id = inner.next_status_id.to_string();
+        inner.next_status_id += 1;
+        let status = post_status(
+            &self.public_url,
+            &id,
+            &account,
+            text,
+            &status_time(now),
+            Vec::new(),
+        );
+        inner.statuses.insert(id.clone(), status);
+        inner.timeline.insert(0, id.clone());
+        tracing::info!(%id, from, "post added");
+        Ok(id)
+    }
+
     /// A status as the API would return it, or `None` if unknown (or deleted).
     pub fn status(&self, id: &str) -> Option<Value> {
         self.lock().render(id)

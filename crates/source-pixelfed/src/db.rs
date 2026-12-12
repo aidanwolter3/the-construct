@@ -67,6 +67,18 @@ pub static MIGRATIONS: &[Step] = &[
          );
          DELETE FROM pixelfed_media;",
     ),
+    // 7: the new-post poll's position per instance (crate::notify): the
+    // newest home-timeline post id seen (`last_id`, None while the timeline
+    // was empty). The first poll only records it, so older posts never
+    // alert.
+    Step::sql(
+        "home_cursor",
+        "CREATE TABLE IF NOT EXISTS pixelfed_home_cursor (
+             instance       TEXT PRIMARY KEY NOT NULL,
+             last_id        TEXT,
+             initialized_at INTEGER NOT NULL
+         );",
+    ),
 ];
 
 fn rename_apps(tx: &rusqlite::Transaction<'_>) -> rusqlite::Result<()> {
@@ -244,6 +256,11 @@ pub trait PixelfedStore {
     /// Forget the cursor of `instance` (its account is gone; the next
     /// sign-in starts with a quiet first poll again).
     fn delete_notify_cursor(&self, instance: &str) -> rusqlite::Result<()>;
+    /// The new-post cursor of `instance`, as [`Self::notify_cursor`] for the
+    /// home timeline.
+    fn home_cursor(&self, instance: &str) -> rusqlite::Result<Option<Option<String>>>;
+    /// Move the new-post cursor of `instance` (created on its first poll).
+    fn save_home_cursor(&self, instance: &str, last_id: Option<&str>) -> rusqlite::Result<()>;
 }
 
 const ACCOUNT_COLS: &str =
@@ -644,6 +661,33 @@ impl PixelfedStore for Store {
             c.execute(
                 "DELETE FROM pixelfed_notify_cursor WHERE instance = ?1",
                 [instance],
+            )?;
+            c.execute(
+                "DELETE FROM pixelfed_home_cursor WHERE instance = ?1",
+                [instance],
+            )
+        })?;
+        Ok(())
+    }
+
+    fn home_cursor(&self, instance: &str) -> rusqlite::Result<Option<Option<String>>> {
+        self.with_conn(|c| {
+            c.query_row(
+                "SELECT last_id FROM pixelfed_home_cursor WHERE instance = ?1",
+                [instance],
+                |r| r.get(0),
+            )
+            .optional()
+        })
+    }
+
+    fn save_home_cursor(&self, instance: &str, last_id: Option<&str>) -> rusqlite::Result<()> {
+        self.with_conn(|c| {
+            c.execute(
+                "INSERT INTO pixelfed_home_cursor (instance, last_id, initialized_at)
+                 VALUES (?1, ?2, ?3)
+                 ON CONFLICT(instance) DO UPDATE SET last_id = excluded.last_id",
+                params![instance, last_id, now_secs()],
             )
         })?;
         Ok(())
@@ -813,8 +857,12 @@ mod tests {
         s.save_notify_cursor("a", Some("42")).unwrap();
         assert_eq!(s.notify_cursor("a").unwrap(), Some(Some("42".into())));
         assert_eq!(s.notify_cursor("b").unwrap(), None);
+        s.save_home_cursor("a", Some("7")).unwrap();
+        assert_eq!(s.home_cursor("a").unwrap(), Some(Some("7".into())));
+        assert_eq!(s.home_cursor("b").unwrap(), None);
         s.delete_notify_cursor("a").unwrap();
         assert_eq!(s.notify_cursor("a").unwrap(), None);
+        assert_eq!(s.home_cursor("a").unwrap(), None);
     }
 
     fn sealed_store(keys: &[[u8; 32]]) -> Store {

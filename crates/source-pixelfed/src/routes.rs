@@ -686,6 +686,7 @@ pub async fn home_feed(pf: &PixelfedAdapter, state: &Pod, req: &RequestCtx) -> H
     };
     let mut media = MediaUrls::new(&proxy_base(&req.headers), rt.media_for(others), &secret);
     let mut timeline = normalize_timeline(&statuses, &mut media);
+    super::set_time_texts(&mut timeline.entities, now_secs());
     // Posts on their way (D50) go first: placeholders, then finished posts
     // the timeline does not list yet.
     if let Some(session) = &req.session {
@@ -974,6 +975,7 @@ async fn comments_screen(
     }
     tracing::info!(%id, %post_id, comments = list.len(), "Pixelfed comments served");
     let mut bundle = post.unwrap_or_default();
+    super::set_time_texts(&mut bundle.entities, now_secs());
     let mut order = Vec::with_capacity(list.len());
     for c in list {
         let uri = super::comment_uri(c.get_str("id").unwrap_or_default());
@@ -1027,13 +1029,14 @@ async fn post_screen(
         Err(e) => return e.into_response(),
     };
     let mut media = MediaUrls::new(&proxy_base(&headers), rt.media_for(others), &secret);
-    let Some(bundle) = super::normalize_post_screen(&id, &raw, &mut media) else {
+    let Some(mut bundle) = super::normalize_post_screen(&id, &raw, &mut media) else {
         return api_error(
             StatusCode::BAD_GATEWAY,
             json!({ "error": "upstream_unparseable" }),
         )
         .into_response();
     };
+    super::set_time_texts(&mut bundle.entities, now_secs());
     if let Err(e) = save_media_keys(&state, media).await {
         return e.into_response();
     }
