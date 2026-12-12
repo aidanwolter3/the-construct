@@ -254,6 +254,19 @@ pub fn writer_of(
     writer_beyond(def, writers, id, |_| false)
 }
 
+/// Whether record `writer` of field `id` is the pod's own work: a `range`
+/// filler of `def` that maps that field (decision `range-filler`) makes its
+/// values from today's date alone, with no network and no model, so what it
+/// writes is no one else's text. A record of a filler since removed, or
+/// changed to another kind, stays the filler's.
+pub fn pod_made(def: &Definition, writer: &str, id: &str) -> bool {
+    writer.strip_prefix("filler:").is_some_and(|f| {
+        def.fillers
+            .iter()
+            .any(|x| x.id == f && x.is_range() && x.mapped().iter().any(|m| m == id))
+    })
+}
+
 /// [`writer_of`], skipping the writers `kept` accepts: the first other
 /// writer of field `id` or of what it is computed from.
 pub fn writer_beyond(
@@ -269,7 +282,10 @@ pub fn writer_beyond(
         kept: &dyn Fn(&str) -> bool,
         seen: &mut Vec<String>,
     ) -> Option<String> {
-        if let Some(w) = writers.get(id).filter(|w| !kept(w)) {
+        if let Some(w) = writers
+            .get(id)
+            .filter(|w| !kept(w) && !pod_made(def, w, id))
+        {
             return Some(w.clone());
         }
         if seen.iter().any(|s| s == id) {

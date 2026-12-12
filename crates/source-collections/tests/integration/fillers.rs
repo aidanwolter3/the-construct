@@ -1509,6 +1509,81 @@ async fn details_llm_reads_each_new_rows_page_once() {
     assert_eq!(agent.pages.lock().unwrap().len(), 1, "read once per row");
 }
 
+/// The fields of row `id` of `collection` a drawing for a stripping grant
+/// withholds (`others_fields`, decision `mcp-grants`), keeping no writer.
+fn withheld_fields(pod: &Pod, collection: &str, id: &str) -> Vec<String> {
+    let (source, _) = pod.catalog().source("collections").unwrap();
+    let uri = format!("collections://{collection}/{id}");
+    pod.store()
+        .with_conn(|c| Ok::<_, rusqlite::Error>(source.others_fields(c, &uri, &Default::default())))
+        .unwrap()
+        .unwrap()
+}
+
+/// What a `range` filler writes is the pod's own (dates from today's clock,
+/// no web and no model), so a stripping grant's drawing keeps it, and a
+/// lookup keeps what it copied from such a row or the owner's, while one
+/// copying a model's text is still withheld (issue #289).
+#[tokio::test]
+async fn a_range_fillers_days_and_lookups_of_them_stay_plain_to_a_stripping_grant() {
+    let pod = pod_with(None);
+    ok(
+        &pod,
+        "define_collection",
+        json!({"name": "weeks", "fields": [
+        {"name": "date", "type": "date", "optional": true},
+        {"name": "weekday", "type": "text", "optional": true},
+        {"name": "flag", "type": "text", "default": "yes"}],
+        "fillers": [{"kind": "range", "from": "{today}", "to": "{today}",
+            "map": {"date": "date", "weekday": "weekday"}, "key": "date"}]}),
+    )
+    .await;
+    settle(&pod, "weeks").await;
+    let weeks = rows(&pod, "weeks").await;
+    assert_eq!(weeks.len(), 1, "{weeks:?}");
+    let week = weeks[0]["id"].as_str().unwrap().to_owned();
+    let weekday = weeks[0]["weekday"].as_str().unwrap().to_owned();
+    assert!(
+        withheld_fields(&pod, "weeks", &week).is_empty(),
+        "a range filler's days are the pod's own"
+    );
+
+    ok(
+        &pod,
+        "define_collection",
+        json!({"name": "picks", "fields": [
+        {"name": "day", "type": "text"},
+        {"name": "open", "type": "text", "optional": true,
+         "compute": {"kind": "lookup", "from": "day", "collection": "weeks",
+                     "key": "weekday", "value": "flag"}}]}),
+    )
+    .await;
+    let made = ok(
+        &pod,
+        "add_row",
+        json!({"collection": "picks", "values": {"day": weekday}}),
+    )
+    .await;
+    let pick = made["id"].as_str().unwrap().to_owned();
+    let picks = rows(&pod, "picks").await;
+    assert_eq!(picks[0]["open"], "yes", "{picks:?}");
+    assert!(
+        withheld_fields(&pod, "picks", &pick).is_empty(),
+        "a lookup of the pod's own row stays plain"
+    );
+
+    // A model rewrites the flag: the lookup now copies its text.
+    pod.store()
+        .with_conn(|c| {
+            let (_, def) = source_collections::db::latest_def(c, "weeks")?.unwrap();
+            let flag = def.fields.iter().find(|f| f.name == "flag").unwrap();
+            source_collections::db::note_field_writer(c, "weeks", &week, &flag.id, "model", 0)
+        })
+        .unwrap();
+    assert_eq!(withheld_fields(&pod, "weeks", &week), vec!["flag"]);
+    assert_eq!(withheld_fields(&pod, "picks", &pick), vec!["open"]);
+}
+
 #[tokio::test]
 async fn a_range_fills_a_row_per_day_without_the_web() {
     // No web jack, no model: a range makes its rows from the date alone.

@@ -67,6 +67,13 @@ model-written fields), and a write-only limit let it read every collection.
   audit): a person's write that computes the field again clears its own record, so its record alone let
   others' text through as the owner's. Considered: recording the sources' writer at each write (every write
   path, and every row written before, would need it).
+  Since 2026-12-12 (a Build walk saw an empty day picker every morning): a `range` filler's writes are the pod's
+  own (`db::pod_made`: dates from today's clock, no web, no model), for every reader of the records; and a drawing
+  resolves a field computed by one lookup through the row it matched (`lookup::drawn_writer`): the first other
+  writer of this row's input, the matched row's key or its value (itself resolved the same way, up to three
+  collections away), and nothing when it matches no row. So a lookup of the owner's rows or of a range filler's
+  stays plain in a stripped walk, while one copying a filler's or a model's text is still withheld. Counts,
+  rollups and subjects stay `derived`, and `export_collection` still marks every lookup `derived`.
   Every field of any other source's entity (an upstream's posts, events, notifications, the inbox) counts as
   others', except an `id` or `uri` that is only an identifier, so a tap still opens its row; device data the pod
   makes (`local://device`, servers, channels, providers) stays. A stripped call can't drive a preview drawn

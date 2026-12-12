@@ -32,6 +32,8 @@ Decision: a fourth filler kind, **`range`**: `{kind: "range", from, to, step, ma
   filler. Nothing new on the row side: with `key` on the date field a day keeps its row (and the fields people set
   on it) while the window moves; a day that leaves the window is deleted, as rows a `replace` filler no longer
   lists always are.
+- Its writes are the pod's own (since 2026-12-12, decision `mcp-grants`): a grant that withholds what others
+  wrote keeps the fields a range filler maps, since they come from today's clock alone.
 - No jack: it reads nothing outside the pod, so the web and mcp jacks don't gate it, and temporary pods run it. It
   fills hourly unless `every_minutes` says otherwise; a fill on the same day answers the same items and writes
   nothing (the content hash), so the hourly check costs a date computation.
