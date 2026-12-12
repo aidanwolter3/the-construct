@@ -92,7 +92,8 @@ Writes are validated and appear in each name's history as written by Claude.
   happens. Rows Claude adds or changes below outward count as Claude's, not yours: a task row it queues doesn't start
   an agent run until you (or an outward connection) set it. Below outward, Claude also can't add a button (or any
   action) that does an outward thing for you when you tap it: starting or scheduling agent runs, plugging jacks,
-  changing a connection's access, signing in or out. Such a write answers `access_too_low` and nothing changes;
+  changing a connection's access, signing in or out, commenting or posting on Pixelfed as you, or pointing Taste at
+  another service. Such a write answers `access_too_low` and nothing changes;
   screens that already have such a button keep working and can still be edited.
 - **Apps that ask for a client ID and secret** (e.g. Gemini): set `CONSTRUCT_OAUTH_CLIENT_ID`,
   `CONSTRUCT_OAUTH_CLIENT_SECRET` and the app's callback in `CONSTRUCT_OAUTH_CLIENT_REDIRECT_URIS`

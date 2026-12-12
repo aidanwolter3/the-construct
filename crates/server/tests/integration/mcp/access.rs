@@ -495,3 +495,92 @@ async fn below_outward_a_write_cant_add_a_button_that_acts_outward() {
         .await;
     assert!(err && too_low(&out, "outward"), "{out}");
 }
+
+#[tokio::test]
+async fn below_outward_a_write_cant_add_a_button_that_posts_as_the_owner() {
+    let env = env().await;
+    let pod_code = env.pod("mine").await;
+    let key = env.connect_with(&pod_code, "edit").await;
+    let id = the_app(&env, &pod_code).await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let feeds = json!([
+        ["pixelfed", "home"],
+        ["taste", "feed"],
+        ["collections", "dishes"]
+    ]);
+    // A comment on a stranger's post carrying the owner's data, a new post,
+    // or the pod pointed at another taste service: each acts outside the pod
+    // as the owner.
+    let outward = [
+        (
+            "/v1/pixelfed/posts/comment",
+            json!({ "id": "1234", "text": "$item.title" }),
+        ),
+        (
+            "/v1/pixelfed/posts/create",
+            json!({ "caption": "$item.title", "client_id": "$nonce" }),
+        ),
+        (
+            "/v1/taste/sign-in",
+            json!({ "url": "https://taste.example", "token": "t" }),
+        ),
+        ("/v1/taste/sign-out", json!({})),
+    ];
+    for (endpoint, payload) in &outward {
+        let (err, out) = env
+            .tool(
+                &key,
+                "create_layout",
+                json!({ "title": "Today", "feeds": feeds,
+                        "layout": button_layout("Go", endpoint, payload.clone()) }),
+            )
+            .await;
+        assert!(err && too_low(&out, "outward"), "{endpoint}: {out}");
+    }
+    let (_, layouts) = env.tool(&key, "list_layouts", json!({})).await;
+    assert!(!layouts.to_string().contains("\"Today\""), "{layouts}");
+
+    // A like, a bookmark and a reaction only flip a mark the owner sees:
+    // still edit's to add.
+    for (endpoint, payload) in [
+        (
+            "/v1/pixelfed/posts/like",
+            json!({ "id": "$item.id", "liked": true }),
+        ),
+        (
+            "/v1/pixelfed/posts/bookmark",
+            json!({ "id": "$item.id", "bookmarked": true }),
+        ),
+        (
+            "/v1/taste/react",
+            json!({ "id": "$item.id", "liked": true }),
+        ),
+    ] {
+        let (err, out) = env
+            .tool(
+                &key,
+                "create_layout",
+                json!({ "title": "Marks", "feeds": feeds,
+                        "layout": button_layout("Mark", endpoint, payload) }),
+            )
+            .await;
+        assert!(!err, "{endpoint}: {out}");
+    }
+
+    // With outward access they are written.
+    let (status, _) = set_access(&env, &pod_code, &id, "outward").await;
+    assert_eq!(status, StatusCode::OK);
+    for (endpoint, payload) in outward {
+        let (err, out) = env
+            .tool(
+                &key,
+                "create_layout",
+                json!({ "title": "Today", "feeds": feeds,
+                        "layout": button_layout("Go", endpoint, payload) }),
+            )
+            .await;
+        assert!(!err, "{endpoint}: {out}");
+    }
+}

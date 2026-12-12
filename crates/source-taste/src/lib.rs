@@ -619,9 +619,31 @@ centre back, waist, rise, thigh, inseam, leg opening), low and high, in inches l
 that collection (text fields kind and measure, number fields low and high, optional) when the \
 owner gives their measurements; with no rows for a kind nothing is checked.";
 
+/// The actions that point the pod at a taste service or let it go
+/// ([`SIGN_IN_PATH`], [`SIGN_OUT_PATH`]), or one named only at the tap: a
+/// jack's plugging by another name (decision `mcp-access-levels`), so below
+/// `outward` a write can't add a button calling one
+/// (`Source::outward_action`).
+pub fn service_outward(endpoint: &str) -> bool {
+    let named = |p: &str| p.trim_start_matches("/v1/taste/").to_owned();
+    let path = endpoint.trim().split('?').next().unwrap_or("");
+    let path = path.trim_matches('/');
+    let path = path.strip_prefix("v1/").unwrap_or(path);
+    match path.strip_prefix("taste/") {
+        Some(rest) => {
+            rest == named(SIGN_IN_PATH) || rest == named(SIGN_OUT_PATH) || rest.contains('$')
+        }
+        None => false,
+    }
+}
+
 impl Source for TasteAdapter {
     fn element_catalog(&self) -> &'static str {
         include_str!("../catalog.json")
+    }
+
+    fn outward_action(&self, endpoint: &str) -> bool {
+        service_outward(endpoint)
     }
 
     fn name(&self) -> &'static str {
