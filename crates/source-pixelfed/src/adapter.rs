@@ -243,9 +243,28 @@ impl PixelfedAdapter {
     }
 }
 
+/// The actions that publish in the owner's name with text the layout chooses
+/// (decision `mcp-access-levels`): a comment and a new post, or an action
+/// named only at the tap. Below `outward`, a write can't add a button calling
+/// one (`Source::outward_action`). A like or a bookmark only flips a mark the
+/// owner sees and can undo, so screens of posts stay `edit`'s.
+pub fn posts_outward(endpoint: &str) -> bool {
+    let path = endpoint.trim().split('?').next().unwrap_or("");
+    let path = path.trim_matches('/');
+    let path = path.strip_prefix("v1/").unwrap_or(path);
+    match path.strip_prefix("pixelfed/") {
+        Some(rest) => matches!(rest, "posts/comment" | "posts/create") || rest.contains('$'),
+        None => false,
+    }
+}
+
 impl Source for PixelfedAdapter {
     fn element_catalog(&self) -> &'static str {
         include_str!("../catalog.json")
+    }
+
+    fn outward_action(&self, endpoint: &str) -> bool {
+        posts_outward(endpoint)
     }
 
     fn name(&self) -> &'static str {

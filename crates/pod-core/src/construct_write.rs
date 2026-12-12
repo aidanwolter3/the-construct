@@ -872,16 +872,22 @@ const OUTWARD_HISTORY: usize = 100;
 
 /// Refuse a write below outward that makes an element reach an outward
 /// action (an agent run or schedule, a jack, a sign-in or connection's
-/// access, a dangerous device command) none of its earlier versions reached
+/// access, a source's outward action such as a Pixelfed comment or post, a
+/// dangerous device command) none of its earlier versions reached
 /// (decision `mcp-access-levels`): the owner's tap would run it with the
 /// owner's session, so a button is as outward as the call it makes. Each
 /// name the write moved is checked, followers re-sealed over a changed
 /// component too. In the write's transaction.
 fn no_new_outward(
+    pod: &Pod,
     conn: &Connection,
     has: crate::mcp::Access,
     moved: &[(String, i64)],
 ) -> Result<(), Value> {
+    // A source's own outward actions (`Source::outward_action`): posting as
+    // the owner, pointing the pod at another service.
+    let sources = pod.catalog().adapters();
+    let source_outward = |e: &str| sources.iter().any(|s| s.outward_action(e));
     let objects = ConnObjects::new(conn);
     let mut first: BTreeMap<&str, i64> = BTreeMap::new();
     for (n, seq) in moved {
@@ -893,7 +899,7 @@ fn no_new_outward(
         let Some(id) = cstore::name(conn, name).map_err(store_err)? else {
             continue;
         };
-        let mut new = super::adopted::outward_reach(&objects, &id)
+        let mut new = super::adopted::outward_reach(&objects, &id, &source_outward)
             .map_err(|e| refuse("invalid_layout", e))?;
         // What the name reached before this write, newest first.
         for entry in cstore::history(conn, name)
@@ -905,7 +911,8 @@ fn no_new_outward(
             if new.is_empty() {
                 break;
             }
-            let old = super::adopted::outward_reach(&objects, &entry.hash).unwrap_or_default();
+            let old = super::adopted::outward_reach(&objects, &entry.hash, &source_outward)
+                .unwrap_or_default();
             new.retain(|v| !old.contains(v));
         }
         found.extend(new.into_iter().map(|v| (name.to_owned(), v)));
@@ -978,7 +985,7 @@ pub(crate) async fn run_write(
         let mut out = None;
         let tx = p.store().transaction(|tx| {
             let r = f(&p, tx, &a).and_then(|(answer, moved)| match below {
-                Some(has) => no_new_outward(tx, has, &moved).map(|()| (answer, moved)),
+                Some(has) => no_new_outward(&p, tx, has, &moved).map(|()| (answer, moved)),
                 None => Ok((answer, moved)),
             });
             let ok = r.is_ok();
