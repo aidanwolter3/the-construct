@@ -63,6 +63,10 @@
     "category": "primitive",
     "use_when": "A small label in capitals over a heading: what a sheet is about, a lesson's course, a card's kind."
   },
+  "eyebrow_heading": {
+    "category": "pattern",
+    "use_when": "An eyebrow over a title, then what follows: the top of a lesson's or an item's screen, or a highlighted Up next card."
+  },
   "filled_card": {
     "category": "container",
     "use_when": "A filled card whose text takes one colour: an item's heading, a status at a glance."

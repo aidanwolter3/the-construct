@@ -1,0 +1,111 @@
+{
+  "note": "First version: the eyebrow over a Title SemiBold title, then what follows, that lesson screens and continue cards repeat",
+  "component": {
+    "doc": "A heading led by an eyebrow: a small capitals label (core:eyebrow: where it belongs or what it is, such as a course, a kind or Up next), the title in Title SemiBold under it, then its children (a summary, a row of actions, a progress bar), 6 dp apart in a column. The top of a detail screen, or the inside of a highlighted card. For a bold title over one muted line use core:title_meta.",
+    "params": [
+      {
+        "name": "eyebrow",
+        "type": "text",
+        "doc": "The small label over the title, written as it should read (the app draws it in capitals); bindings allowed.",
+        "required": true
+      },
+      {
+        "name": "title",
+        "type": "text",
+        "doc": "The title (bindings allowed, such as $item.title).",
+        "required": true
+      },
+      {
+        "name": "color",
+        "type": "text",
+        "doc": "The eyebrow's colour, a theme token such as ${local://theme#error}.",
+        "default": "${local://theme#accent}"
+      }
+    ],
+    "children": true,
+    "template": {
+      "type": "core://Column",
+      "spacing_dp": 6,
+      "children": [
+        {
+          "type": "core://Use",
+          "component": "core:eyebrow",
+          "args": {
+            "text": "$arg.eyebrow",
+            "color": "$arg.color"
+          }
+        },
+        {
+          "type": "core://Text",
+          "value_expr": "$arg.title",
+          "style": "Title",
+          "weight": "SemiBold"
+        },
+        {
+          "type": "core://Children"
+        }
+      ]
+    },
+    "examples": [
+      {
+        "args": {
+          "eyebrow": "Up next · Lesson 4",
+          "title": "Knots that hold"
+        },
+        "children": [
+          {
+            "type": "core://Use",
+            "component": "core:muted_text",
+            "args": {
+              "text": "Three knots for a boat on a windy day, and when each one slips.",
+              "max_lines": 3
+            }
+          }
+        ],
+        "note": "a course's next lesson in a highlighted card, with its summary"
+      },
+      {
+        "args": {
+          "eyebrow": "Saturday · clash",
+          "title": "Morning swim",
+          "color": "${local://theme#error}"
+        },
+        "children": [
+          {
+            "type": "core://Row",
+            "align": "Center",
+            "spacing_dp": 8,
+            "children": [
+              {
+                "type": "core://Use",
+                "component": "core:muted_text",
+                "args": {
+                  "text": "Overlaps the harbour walk at 9:00"
+                }
+              },
+              {
+                "type": "core://Spacer"
+              },
+              {
+                "type": "core://Button",
+                "label": "Move it",
+                "size": "Small",
+                "on_click": {
+                  "intent": "action.navigation.back"
+                }
+              }
+            ]
+          }
+        ],
+        "note": "something that needs fixing, its eyebrow in the error colour, with a row of an explanation and an action"
+      },
+      {
+        "args": {
+          "eyebrow": "Pottery basics",
+          "title": "Centring the clay"
+        },
+        "note": "the top of a lesson's screen: its course over its title, nothing under them"
+      }
+    ]
+  }
+}
