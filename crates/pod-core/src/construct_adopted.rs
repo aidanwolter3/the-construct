@@ -173,16 +173,19 @@ fn dangerous_endpoint(path: &str) -> Option<&'static str> {
 
 /// The outward thing `r` reaches, if it is one (decision
 /// `mcp-access-levels`): an agents, jacks or auth endpoint (or one whose
-/// first segment is named only when tapped), a dangerous device command or
-/// a sign-in intent. Deletes and undo are edit-level, so not among them.
-fn outward(r: &Reach) -> Option<String> {
+/// first segment is named only when tapped), an action a source says acts
+/// outside the pod as the owner (`source_outward`, `Source::outward_action`),
+/// a dangerous device command or a sign-in intent. Deletes and undo are
+/// edit-level, so not among them.
+fn outward(r: &Reach, source_outward: &dyn Fn(&str) -> bool) -> Option<String> {
     let v = r.value.trim();
     match r.kind {
         "endpoint" => {
             let first = v.strip_prefix("/v1/").unwrap_or(v);
             let named_late = first.split(['/', '?']).next().unwrap_or("").contains('$');
             let class = dangerous_endpoint(v);
-            (named_late || matches!(class, Some("agents" | "jacks" | "auth"))).then(|| v.to_owned())
+            (named_late || matches!(class, Some("agents" | "jacks" | "auth")) || source_outward(v))
+                .then(|| v.to_owned())
         }
         "device" => DANGEROUS_DEVICE.contains(&v).then(|| format!("device:{v}")),
         "auth" => Some(v.to_owned()),
@@ -195,14 +198,23 @@ fn outward(r: &Reach) -> Option<String> {
 /// what the inputs it binds make an element it embeds or opens reach that
 /// the element doesn't reach by itself (that element's own reach is its
 /// own write's).
-pub fn outward_reach(objects: &dyn Objects, el: &str) -> Result<BTreeSet<String>, String> {
+/// `source_outward` says which of the sources' actions are outward
+/// (`Source::outward_action`).
+pub fn outward_reach(
+    objects: &dyn Objects,
+    el: &str,
+    source_outward: &dyn Fn(&str) -> bool,
+) -> Result<BTreeSet<String>, String> {
     let of = |el: &str, inputs: &Map<String, Value>| {
         construct_elements::materialize_with(objects, el, inputs).map_err(|e| e.to_string())
     };
     let set = |node: &Value| {
         let mut found = Vec::new();
         reaches(node, "", "", &mut found);
-        found.iter().filter_map(outward).collect::<BTreeSet<_>>()
+        found
+            .iter()
+            .filter_map(|r| outward(r, source_outward))
+            .collect::<BTreeSet<_>>()
     };
     let m = of(el, &Map::new())?;
     let mut out = set(&m.node);
@@ -594,7 +606,7 @@ mod tests {
             ("device", "leave_pod"),
             ("auth", "action.auth.sign_in"),
         ] {
-            assert!(outward(&r(kind, v)).is_some(), "{kind} {v}");
+            assert!(outward(&r(kind, v), &|_| false).is_some(), "{kind} {v}");
         }
         for (kind, v) in [
             ("endpoint", "/v1/notes/chores/create"),
@@ -603,7 +615,7 @@ mod tests {
             ("device", "open_url"),
             ("reads", "/v1/agents/sessions"),
         ] {
-            assert!(outward(&r(kind, v)).is_none(), "{kind} {v}");
+            assert!(outward(&r(kind, v), &|_| false).is_none(), "{kind} {v}");
         }
     }
 

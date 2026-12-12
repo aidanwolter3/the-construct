@@ -383,6 +383,17 @@ pub trait Source: Any + Send + Sync {
         None
     }
 
+    /// Whether action `endpoint` (as a layout names it, perhaps with a query
+    /// or a `$` binding) acts outside the pod as the owner: posts or comments
+    /// in public on their account, or points the pod at another service.
+    /// Below `outward` access a construct write can't add a button that calls
+    /// one (decision `mcp-access-levels`), as for agents, jacks and auth
+    /// endpoints. Default: `false`.
+    fn outward_action(&self, endpoint: &str) -> bool {
+        let _ = endpoint;
+        false
+    }
+
     /// The fields of entity `uri` (one of this source's) that someone other
     /// than the owner, or a writer in `keep`, wrote last, read on `conn`:
     /// what a preview or a journey walk withholds for a grant with

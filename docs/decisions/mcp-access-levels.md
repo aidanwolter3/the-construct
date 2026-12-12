@@ -90,3 +90,13 @@ the tap, an `action.auth.*` intent, or a dangerous device command (decision `ado
 undo stay `edit`'s, as their tools are. A layout that already has such a button keeps working and can be edited;
 restoring a version the owner had is allowed. Agents buttons that only pause are outward by this class too, so
 `edit` can't add them; it can still pause through `agents_schedules`.
+
+Since then too (2026-12-12, security audit): that check knew only the core's classes, so an `edit` write could still
+add a button acting outside the pod through a source's own actions: `/v1/pixelfed/posts/comment` on a stranger's
+post with `$item.<field>` (the owner's data, in public, in the owner's name), `/v1/pixelfed/posts/create`, or
+`/v1/taste/sign-in {url, token}` pointing the pod's taste service at another host (a jack's plugging by another
+name). A source now names its outward actions (`Source::outward_action`, default none), and the write check counts
+them as outward: Pixelfed's comment and create (and an action under `/v1/pixelfed/` named only at the tap), Taste's
+sign-in and sign-out (likewise). A like, a bookmark or a Taste reaction only flips a mark the owner sees and can
+undo, so screens of posts stay `edit`'s. Adoptions are unchanged: another source's actions already wait for the
+adopter's acceptance there.
