@@ -89,7 +89,11 @@ pub const MANIFEST: SourceManifest = SourceManifest {
             fields: &[
                 ("id", "the post id"),
                 ("caption", "plain-text caption"),
-                ("created_at", "RFC 3339 time"),
+                ("created_at", "when it was posted, unix seconds"),
+                (
+                    "time_text",
+                    "how long ago it was posted (\"3 h\", \"2 d\", else the date), as of the response",
+                ),
                 ("author_name", "display name"),
                 ("author_handle", "@user@instance"),
                 ("author_avatar_url", "avatar image URL"),

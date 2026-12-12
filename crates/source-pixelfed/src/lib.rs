@@ -652,6 +652,24 @@ pub fn comments_query(post_id: &str) -> String {
     format!("comments:{post_id}")
 }
 
+/// Set `time_text` (how long ago it was posted, [`relative_time`]) on every
+/// post in `entities`. Kept out of the normalizers, which have no clock, and
+/// done where a route serves them, so the text is as of that response.
+pub fn set_time_texts(entities: &mut BTreeMap<String, EntityRecord>, now: i64) {
+    for (uri, e) in entities.iter_mut() {
+        // Posts only, not their comments (`…/comments/{id}`).
+        if uri
+            .strip_prefix(POST_PREFIX)
+            .is_none_or(|id| id.contains('/'))
+        {
+            continue;
+        }
+        if let Some(created) = e.get_i64("created_at") {
+            e.set("time_text", relative_time(created, now));
+        }
+    }
+}
+
 /// "just now", "5 min", "3 h", "2 d", else the date (`2026-10-31`).
 pub fn relative_time(created: i64, now: i64) -> String {
     let d = (now - created).max(0);
@@ -1766,6 +1784,30 @@ mod comment_tests {
         // Not an object: unchanged.
         let odd = complete_comment_thread("p", json!([1]), |_| async { None }).await;
         assert_eq!(odd, json!([1]));
+    }
+
+    #[test]
+    fn posts_get_a_time_text_and_comments_do_not() {
+        use crate::{BTreeMap, EntityRecord, POST_PREFIX, post_uri, set_time_texts};
+        let now = 1_793_589_858;
+        let rec = |created: i64| {
+            let mut r = EntityRecord::new();
+            r.set("created_at", created);
+            r
+        };
+        let mut entities = BTreeMap::new();
+        entities.insert(post_uri("1"), rec(now - 7_200));
+        entities.insert(format!("{POST_PREFIX}1/comments/2"), rec(now - 60));
+        entities.insert("pixelfed://users/3".to_owned(), rec(now));
+        set_time_texts(&mut entities, now);
+        assert_eq!(entities[&post_uri("1")].get_str("time_text"), Some("2 h"));
+        assert!(
+            entities
+                .values()
+                .filter(|e| e.get("time_text").is_some())
+                .count()
+                == 1
+        );
     }
 
     #[test]

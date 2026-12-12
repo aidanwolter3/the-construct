@@ -176,6 +176,41 @@ async fn first_poll_is_quiet_then_new_ones_alert() {
 }
 
 #[tokio::test]
+async fn new_posts_from_others_alert_after_the_first_poll() {
+    let fake = spawn_fake().await;
+    let (pod, pf) = pod_for(&fake, SEED);
+
+    // First poll: the timeline as it stands is only recorded, nothing alerts.
+    let out = poll(&pod, &pf).await;
+    assert!(out.new.iter().all(|n| n.channel != "posts"));
+    let cursor = pod.store().home_cursor(&fake.url).unwrap().unwrap();
+    assert!(cursor.is_some());
+
+    // Alice and Bob post; Bob's is newest.
+    let first = fake.state.add_post("alice", "Latkes and light").unwrap();
+    let second = fake.state.add_post("bob", "  ").unwrap();
+    // A post of our own never alerts.
+    fake.state.add_post("constructdemo", "Mine").unwrap();
+    let out = poll(&pod, &pf).await;
+    assert_eq!(out.status, PollStatus::Ok);
+    let posts: Vec<_> = out.new.iter().filter(|n| n.channel == "posts").collect();
+    assert_eq!(posts.len(), 2, "{posts:?}");
+    assert_eq!(posts[0].title, "Alice Lumen posted");
+    assert_eq!(posts[0].body, "Latkes and light");
+    assert!(!posts[0].quiet);
+    assert_eq!(
+        posts[0].target_uri.as_deref(),
+        Some(format!("pixelfed://posts/{first}").as_str())
+    );
+    assert!(posts[1].title.ends_with(" posted"), "{}", posts[1].title);
+    assert_eq!(posts[1].dedupe_key, format!("{}:post:{second}", fake.url));
+
+    // Nothing new since: nothing again.
+    let out = poll(&pod, &pf).await;
+    assert!(out.new.iter().all(|n| n.channel != "posts"));
+}
+
+#[tokio::test]
 async fn a_public_prefix_goes_in_front_of_image_paths() {
     let fake = spawn_fake().await;
     let (pod, pf) = pod_for(&fake, SEED);

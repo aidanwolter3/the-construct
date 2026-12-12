@@ -5,7 +5,10 @@
 //! `GET /api/v1/notifications` from the instance's cursor on and turns each
 //! upstream notification into a [`NewNotification`] with ready-made text, a
 //! navigation target in the `pixelfed` layout routes and the actor's
-//! avatar through the media proxy. The mapping functions are pure.
+//! avatar through the media proxy. It also reads the home timeline from a
+//! second cursor and turns each new post by someone else into a "posts"
+//! notification ([`new_posts`], [`post_to_new`]). The mapping functions are
+//! pure.
 
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -50,6 +53,7 @@ pub const COMMENTS: &str = "comments";
 pub const MENTIONS: &str = "mentions";
 pub const FOLLOWS: &str = "follows";
 pub const BOOSTS: &str = "boosts";
+pub const POSTS: &str = "posts";
 pub const OTHER: &str = "other";
 
 /// The channels of `pixelfed`.
@@ -96,6 +100,13 @@ pub fn channels() -> Vec<NotificationChannel> {
             BOOSTS,
             "Boosts",
             "When someone boosts your post",
+            true,
+            Importance::Default,
+        ),
+        c(
+            POSTS,
+            "New posts",
+            "When someone you follow posts",
             true,
             Importance::Default,
         ),
@@ -367,6 +378,68 @@ pub fn to_new(
     }
 }
 
+// ---------- new posts ----------
+
+/// The posts of a home-timeline page that are new since `cursor` and by
+/// someone other than `own_account_id`, oldest first. Boosts and replies are
+/// left out (a boost is not a new post; a reply notifies as a comment or
+/// mention when it is to us). Entries that do not parse are skipped.
+pub fn new_posts(raw: &[Value], cursor: Option<&str>, own_account_id: &str) -> Vec<Status> {
+    let mut out: Vec<Status> = raw
+        .iter()
+        .filter_map(|v| Status::deserialize(v).ok())
+        .filter(|s| cursor.is_none_or(|c| id_cmp(&s.id, c) == Ordering::Greater))
+        .filter(|s| s.reblog.is_none() && s.in_reply_to_id.is_none())
+        .filter(|s| s.account.id != own_account_id)
+        .collect();
+    out.sort_by(|a, b| id_cmp(&a.id, &b.id));
+    out.dedup_by(|a, b| a.id == b.id);
+    out
+}
+
+/// The newest status id of a home-timeline page (boosts included: the
+/// cursor follows the timeline, not only what notifies).
+fn newest_raw_id(raw: &[Value]) -> Option<String> {
+    let ids: Vec<String> = raw.iter().filter_map(crate::raw_status_id).collect();
+    newest_id(ids.iter().map(String::as_str)).map(str::to_owned)
+}
+
+/// A new post by someone the account follows, as a notification on the
+/// [`POSTS`] channel: "{name} posted", the caption's start, the author's
+/// avatar, opening the post.
+pub fn post_to_new(s: &Status, instance: &str, media: &mut MediaUrls, now: i64) -> NewNotification {
+    let name = actor_name(Some(&s.account));
+    let caption = excerpt(&status_text(s), EXCERPT_CHARS);
+    let photos = s.media_attachments.len();
+    let body = match (caption.is_empty(), photos) {
+        (false, _) => caption,
+        (true, 0) => String::new(),
+        (true, 1) => "1 photo".to_owned(),
+        (true, n) => format!("{n} photos"),
+    };
+    let image_url = normalize_account(&s.account, media)
+        .get_str("avatar_url")
+        .map(str::to_owned);
+    let post = Some(s.id.clone()).filter(|id| path_safe(id));
+    NewNotification {
+        layout: crate::apps::PIXELFED.id.to_owned(),
+        channel: POSTS.to_owned(),
+        dedupe_key: format!("{instance}:post:{}", s.id),
+        title: format!("{name} posted"),
+        body,
+        image_url,
+        target_uri: post.as_deref().map(post_target),
+        group_key: post.map(|id| format!("{id}:{POSTS}")),
+        created_at: s
+            .created_at
+            .as_deref()
+            .and_then(parse_rfc3339)
+            .unwrap_or(now),
+        subject: None,
+        quiet: false,
+    }
+}
+
 // ---------- polling ----------
 
 /// Why one instance's poll failed.
@@ -544,7 +617,62 @@ async fn poll_instance(
             .map_err(store_err)?;
     }
     tracing::info!(instance = %url, count = new.len(), first, capped, "Pixelfed notifications polled");
+    let mut new = new;
+    match poll_new_posts(pod, &api, &url, &account, media).await {
+        Ok(posts) => new.extend(posts),
+        // The notifications above stand; the next poll tries the timeline
+        // again from the same cursor.
+        Err(e) => {
+            tracing::warn!(instance = %url, error = %e, "Pixelfed new-post poll failed")
+        }
+    }
     Ok(InstancePoll { new, capped })
+}
+
+/// New posts on the home timeline since the instance's home cursor, as
+/// [`POSTS`] notifications. The first poll of an instance only records where
+/// the timeline is (nothing alerts). One page of [`PAGE_LIMIT`] is read: more
+/// new posts than that between two polls lose the oldest.
+async fn poll_new_posts(
+    pod: &Pod,
+    api: &crate::upstream::Upstream,
+    url: &str,
+    account: &PixelfedAccount,
+    media: &mut MediaUrls,
+) -> Result<Vec<NewNotification>, String> {
+    let cursor = {
+        let url = url.to_owned();
+        blocking(pod, move |s| s.home_cursor(&url))
+            .await
+            .map_err(|e| format!("pod store: {e:?}"))?
+    };
+    let raw = api
+        .home_timeline(&account.access_token, PAGE_LIMIT)
+        .await
+        .map_err(|e| e.to_string())?;
+    let newest = newest_raw_id(&raw);
+    let new = match &cursor {
+        None => Vec::new(),
+        Some(c) => {
+            let now = now_secs();
+            new_posts(&raw, c.as_deref(), &account.account_id)
+                .iter()
+                .map(|s| post_to_new(s, url, media, now))
+                .collect()
+        }
+    };
+    let last = match (cursor.flatten(), newest) {
+        (Some(c), Some(n)) if id_cmp(&n, &c) != Ordering::Greater => Some(c),
+        (c, n) => n.or(c),
+    };
+    {
+        let url = url.to_owned();
+        blocking(pod, move |s| s.save_home_cursor(&url, last.as_deref()))
+            .await
+            .map_err(|e| format!("pod store: {e:?}"))?;
+    }
+    tracing::info!(instance = %url, count = new.len(), "Pixelfed new posts polled");
+    Ok(new)
 }
 
 /// The post each comment or mention reply in `parsed` is under (status id ->
@@ -647,7 +775,7 @@ mod tests {
         assert_eq!(
             ids,
             [
-                "likes", "comments", "mentions", "follows", "boosts", "other"
+                "likes", "comments", "mentions", "follows", "boosts", "posts", "other"
             ]
         );
         for c in &list {
@@ -658,6 +786,46 @@ mod tests {
         }
         assert_eq!(list[0].title, "Likes");
         assert_eq!(list[0].description, "When someone likes your post");
+    }
+
+    fn timeline_post(id: &str, account: Value) -> Value {
+        json!({"id": id, "account": account, "content": "<p>Latkes &amp; light</p>",
+               "created_at": "2026-12-09T04:03:00Z", "media_attachments": []})
+    }
+
+    #[test]
+    fn new_posts_are_others_newer_than_the_cursor() {
+        let me = json!({"id": ME, "username": "constructdemo"});
+        let raw = vec![
+            timeline_post("105", bob()),
+            json!({"id": "104", "account": bob(), "reblog": timeline_post("90", bob())}),
+            json!({"id": "103", "account": bob(), "in_reply_to_id": "50"}),
+            timeline_post("102", me),
+            timeline_post("101", bob()),
+            timeline_post("100", bob()),
+        ];
+        let ids: Vec<String> = new_posts(&raw, Some("100"), ME)
+            .into_iter()
+            .map(|s| s.id)
+            .collect();
+        assert_eq!(ids, ["101", "105"]);
+        assert_eq!(newest_raw_id(&raw).as_deref(), Some("105"));
+        assert_eq!(new_posts(&raw, None, ME).len(), 3);
+    }
+
+    #[test]
+    fn a_new_post() {
+        let s = new_posts(&[timeline_post("105", bob())], None, ME).remove(0);
+        let n = post_to_new(&s, BASE, &mut media(), 99);
+        assert_eq!(n.channel, "posts");
+        assert_eq!(n.title, "Bob 🚲 posted");
+        assert_eq!(n.body, "Latkes & light");
+        assert_eq!(n.target_uri.as_deref(), Some("pixelfed://posts/105"));
+        assert_eq!(n.group_key.as_deref(), Some("105:posts"));
+        assert_eq!(n.dedupe_key, format!("{BASE}:post:105"));
+        assert_eq!(n.created_at, 1_796_788_980);
+        assert!(!n.quiet);
+        assert!(n.image_url.is_some());
     }
 
     #[test]
