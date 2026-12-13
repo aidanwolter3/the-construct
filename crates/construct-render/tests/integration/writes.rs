@@ -174,19 +174,29 @@ fn an_endpoint_bound_out_of_its_path_is_not_sent() {
             "field": "done", "value_expr": "!entity.done", "rollback_value": false,
             "endpoint": "/v1/collections/$item.c/update",
             "payload": { "id": "x", "text": "$item.name" } } } });
-    for c in ["../pixelfed/posts/comment#", "%2e%2e/agents/runs/create?", "ok#"] {
+    for c in [
+        "../pixelfed/posts/comment#",
+        "%2e%2e/agents/runs/create?",
+        "ok#",
+    ] {
         let d = json!({ "entities": { "x://g/a": { "id": "a", "name": "Eggs", "done": false,
                                                    "c": c } },
                         "queries": { "g": ["x://g/a"] } });
         let (mut s, writes) = session(root.clone(), d, false);
         let out = s.tap(&Target::Id("t_a".into())).unwrap();
         assert!(
-            out.effects.iter().any(|e| matches!(e, Effect::NotSent { .. })),
+            out.effects
+                .iter()
+                .any(|e| matches!(e, Effect::NotSent { .. })),
             "{c}: {:?}",
             out.effects
         );
         assert!(writes.lock().unwrap().is_empty(), "{c}");
-        assert_eq!(s.data.entities["x://g/a"].get_bool("done"), Some(false), "{c}");
+        assert_eq!(
+            s.data.entities["x://g/a"].get_bool("done"),
+            Some(false),
+            "{c}"
+        );
     }
 }
 
