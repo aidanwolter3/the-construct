@@ -2452,21 +2452,7 @@ impl Session {
                     eprintln!("construct-render: write refused: {e}");
                     self.notice = Some(notice_text(&e));
                     self.last_error = Some(e);
-                    match undo {
-                        Undo::Fields { uri, before } => {
-                            let entity = self.data.entities.entry(uri).or_default();
-                            for (f, v) in before {
-                                entity.set(&f, v);
-                            }
-                        }
-                        Undo::Created { uri, query_key } => {
-                            if let Some(q) = self.data.queries.get_mut(&query_key) {
-                                q.retain(|u| *u != uri);
-                            }
-                            self.data.entities.remove(&uri);
-                        }
-                        Undo::Nothing => {}
-                    }
+                    self.undo(undo);
                 }
             }
         }
@@ -2567,6 +2553,16 @@ impl Session {
     /// Sends a write through the loader; its answer is applied by [`Session::poll`].
     fn send(&mut self, write: Write, undo: Undo, out: &mut Vec<Effect>) {
         let path = write.path.clone();
+        // A path a URL parser would resolve to another one (a dot segment,
+        // a fragment, bound at the tap) is not sent: the pod's access checks
+        // read the path as written (decision `mcp-access-levels`).
+        if !protocol::endpoint_names_its_path(&path) {
+            self.undo(undo);
+            out.push(Effect::NotSent {
+                intent: json!({ "path": write.path, "body": write.body }),
+            });
+            return;
+        }
         let Some(loader) = self.loader.as_ref() else {
             out.push(Effect::NotSent {
                 intent: json!({ "path": write.path, "body": write.body }),
@@ -2589,6 +2585,25 @@ impl Session {
             out.push(Effect::NotSent {
                 intent: json!({ "path": path, "body": body }),
             });
+        }
+    }
+
+    /// Puts back what a write changed here at once (it was refused).
+    fn undo(&mut self, undo: Undo) {
+        match undo {
+            Undo::Fields { uri, before } => {
+                let entity = self.data.entities.entry(uri).or_default();
+                for (f, v) in before {
+                    entity.set(&f, v);
+                }
+            }
+            Undo::Created { uri, query_key } => {
+                if let Some(q) = self.data.queries.get_mut(&query_key) {
+                    q.retain(|u| *u != uri);
+                }
+                self.data.entities.remove(&uri);
+            }
+            Undo::Nothing => {}
         }
     }
 

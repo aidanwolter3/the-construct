@@ -1036,14 +1036,18 @@ fn increment_to(endpoint: &str) -> String {
 }
 
 /// Endpoints that would leave the pod (`base + endpoint` on another host)
-/// or are not a pod path at all.
-const OFF_POD: [&str; 6] = [
+/// or are not a pod path at all, or that a URL parser would resolve to
+/// another path than the one they name (dot segments, a fragment).
+const OFF_POD: [&str; 9] = [
     ".evil.example/x",
     "https://evil.example/x",
     "//evil.example/x",
     "@evil.example/x",
     "/\\evil.example/x",
     "v1/counters/home/increment",
+    "/v1/counters/../agents/runs/create",
+    "/v1/counters/%2e%2e/pixelfed/posts/comment#/increment",
+    "/v1/counters/home/increment#x",
 ];
 
 #[test]

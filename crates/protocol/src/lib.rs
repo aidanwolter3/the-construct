@@ -36,7 +36,8 @@ pub use features::{
 };
 pub use intent::{
     ActionIntent, Animation, DEVICE_COMMANDS, DEVICE_COMMANDS_WITH_APP, DEVICE_COMMANDS_WITH_ID,
-    DEVICE_OWNED_LOCAL, Edge, FieldUpdate, Position, PresentationMode, is_device_owned,
+    DEVICE_OWNED_LOCAL, Edge, FieldUpdate, Position, PresentationMode, endpoint_names_its_path,
+    is_device_owned,
 };
 pub use notify::{
     DEVICE_HEADER, Importance, Notification, NotificationChannel, NotificationEvent,
