@@ -357,6 +357,26 @@ pub fn is_device_owned(uri: &str) -> bool {
     DEVICE_OWNED_LOCAL.contains(&name)
 }
 
+/// Whether a bound endpoint (a mutation's or create's, `$` bindings filled
+/// at the tap) reaches the very path it names once a URL parser reads it: no
+/// `.` or `..` segment (`%2e` in any case counts as `.`), no `#` and no
+/// control character. A parser resolves `/v1/collections/../agents/runs` to
+/// `/v1/agents/runs`, drops `#…` and strips tabs and newlines, so an endpoint
+/// whose later segment is bound to a value (`/v1/collections/$item.c/create`
+/// with `c` = `../pixelfed/posts/comment#`) would otherwise call an action
+/// the pod's access checks never saw (decision `mcp-access-levels`). Clients
+/// refuse such a write unsent.
+pub fn endpoint_names_its_path(endpoint: &str) -> bool {
+    if endpoint.contains('#') || endpoint.chars().any(char::is_control) {
+        return false;
+    }
+    let path = endpoint.split('?').next().unwrap_or("");
+    !path.split('/').any(|s| {
+        let s = s.to_ascii_lowercase().replace("%2e", ".");
+        s == "." || s == ".."
+    })
+}
+
 /// One extra field update carried by `ActionIntent::OptimisticMutate.also`
 /// (and `ActionIntent::LocalSet.also`).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
@@ -416,5 +436,36 @@ pub enum Position {
 impl Position {
     fn is_end(&self) -> bool {
         *self == Position::End
+    }
+}
+
+#[cfg(test)]
+mod endpoint_tests {
+    use super::endpoint_names_its_path;
+
+    #[test]
+    fn an_endpoint_must_name_the_path_it_reaches() {
+        for ok in [
+            "/v1/collections/chores/create",
+            "/v1/pixelfed/posts/like?id=1",
+            "/v1/collections/c/row?id=a..b",
+            "/v1/x/...",
+            "/v1/x?next=../y",
+        ] {
+            assert!(endpoint_names_its_path(ok), "{ok}");
+        }
+        for bad in [
+            "/v1/collections/../pixelfed/posts/comment",
+            "/v1/collections/../pixelfed/posts/comment#/create",
+            "/v1/collections/%2e%2E/agents/runs/create",
+            "/v1/collections/.%2e/jacks/plug",
+            "/v1/collections/./create",
+            "/v1/collections/c/create#x",
+            "/v1/collections/.\t./agents/runs",
+            "/v1/collections/c\n/create",
+            "/v1/collections/..",
+        ] {
+            assert!(!endpoint_names_its_path(bad), "{bad:?}");
+        }
     }
 }

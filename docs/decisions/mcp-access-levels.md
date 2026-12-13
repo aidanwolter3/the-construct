@@ -100,3 +100,12 @@ them as outward: Pixelfed's comment and create (and an action under `/v1/pixelfe
 sign-in and sign-out (likewise). A like, a bookmark or a Taste reaction only flips a mark the owner sees and can
 undo, so screens of posts stay `edit`'s. Adoptions are unchanged: another source's actions already wait for the
 adopter's acceptance there.
+
+Since then too (2026-12-13, security audit): the write check reads an endpoint as written, but the engine filled
+its `$` bindings at the tap and sent `base URL + endpoint`, which a URL parser resolves: a button an `edit` write
+added posting `/v1/collections/$item.c/create`, with `c` a row value it also wrote (`../pixelfed/posts/comment#`),
+reached `/v1/pixelfed/posts/comment` (or `../agents/…`, `../jacks/…`) with the owner's session, past every class
+above. The engine now refuses an endpoint that doesn't reach the path it names (a `.` or `..` segment, `%2e`
+spelled too, a `#` or a control character) before it queues or sends it, as it refuses one off the pod, and so
+does the renderer's own send for the web client (`protocol::endpoint_names_its_path`; docs/clients.md, "What the
+engine checks itself"). Installed clients older than this fix still resolve them.

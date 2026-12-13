@@ -4754,11 +4754,14 @@ pub fn is_cleartext_remote(base_url: &str) -> bool {
 /// itself before it stores or sends a mutation, a create or a session
 /// request (the pod's `validate.rs` checks layouts too, but an old layout, a
 /// component changed after it was checked or a compromised pod would get
-/// past that alone).
+/// past that alone). It must also reach the very path it names
+/// ([`protocol::endpoint_names_its_path`]: no dot segment, fragment or
+/// control character a URL parser would resolve, drop or strip).
 fn pod_endpoint(base: &str, endpoint: &str) -> bool {
     endpoint.starts_with('/')
         && !endpoint.starts_with("//")
         && !endpoint.contains('\\')
+        && protocol::endpoint_names_its_path(endpoint)
         && same_origin(base, &format!("{base}{endpoint}"))
 }
 
@@ -5060,6 +5063,19 @@ mod tests {
             "http://pod.example.evil.example/x"
         ));
         assert!(!same_origin("not a url", "not a url/x"));
+    }
+
+    #[test]
+    fn an_endpoint_must_reach_the_path_it_names() {
+        let base = "http://pod.example:8080";
+        assert!(pod_endpoint(base, "/v1/collections/chores/create"));
+        for bad in [
+            "/v1/collections/../pixelfed/posts/comment#/create",
+            "/v1/collections/%2e%2E/agents/runs/create",
+            "/v1/collections/c/create#x",
+        ] {
+            assert!(!pod_endpoint(base, bad), "{bad:?}");
+        }
     }
 
     fn session(token: &str) -> Session {

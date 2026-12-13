@@ -302,8 +302,12 @@ The pod validates layouts (`validate.rs`), but an old layout, a component change
 compromised pod would get past that alone, so the engine also refuses on its own (each refusal is logged):
 
 - **Requests stay on the pod.** A mutation's, create's or session's endpoint must be a path on the pod: one leading
-  `/`, no `//` or `\`, and `base URL + endpoint` keeps the pod's origin. Anything else (`.evil.example/x`,
-  `https://evil.example/x`) is not queued and changes nothing; a row already queued with such an endpoint is rolled
+  `/`, no `//` or `\`, and `base URL + endpoint` keeps the pod's origin. It must also reach the path it names: no
+  `.` or `..` segment (`%2e` too), no `#` and no control character, which a URL parser would resolve, drop or strip
+  (a later segment bound at the tap, `/v1/collections/$item.c/create` with `c` = `../agents/runs#`, would otherwise
+  call an action the pod's access checks never saw; the renderer refuses those too, for the web client and the
+  simulator: `protocol::endpoint_names_its_path`). Anything else (`.evil.example/x`,
+  `https://evil.example/x`, `/v1/x/../agents/runs`) is not queued and changes nothing; a row already queued with such an endpoint is rolled
   back without a request. The session and device headers go only to the pod.
 - **A new pod starts clean.** When `action.auth.session` (a pod code, a temporary pod) replaces a session the device
   already has, the engine first deletes every queued action, the cached entities and screens and the construct, so

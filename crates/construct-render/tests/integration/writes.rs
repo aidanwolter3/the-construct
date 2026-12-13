@@ -161,6 +161,45 @@ fn a_refused_change_is_undone() {
     assert!(s.last_error.as_deref().unwrap().contains("400"));
 }
 
+/// A segment bound at the tap to a value that climbs out of the path the
+/// layout names (`../pixelfed/posts/comment#`) is not sent: a URL parser
+/// would resolve it to an action the pod's access checks never saw
+/// (decision `mcp-access-levels`). The change here is put back.
+#[test]
+fn an_endpoint_bound_out_of_its_path_is_not_sent() {
+    let root = json!({ "type": "core://List", "query_key": "g", "item_template": {
+        "type": "core://Tappable", "tag": "t_$item.id", "content_description": "Toggle",
+        "content": { "type": "core://Text", "style": "Body", "value_expr": "$item.name" },
+        "on_click": { "intent": "action.mutation.optimistic", "entity_uri": "$item.uri",
+            "field": "done", "value_expr": "!entity.done", "rollback_value": false,
+            "endpoint": "/v1/collections/$item.c/update",
+            "payload": { "id": "x", "text": "$item.name" } } } });
+    for c in [
+        "../pixelfed/posts/comment#",
+        "%2e%2e/agents/runs/create?",
+        "ok#",
+    ] {
+        let d = json!({ "entities": { "x://g/a": { "id": "a", "name": "Eggs", "done": false,
+                                                   "c": c } },
+                        "queries": { "g": ["x://g/a"] } });
+        let (mut s, writes) = session(root.clone(), d, false);
+        let out = s.tap(&Target::Id("t_a".into())).unwrap();
+        assert!(
+            out.effects
+                .iter()
+                .any(|e| matches!(e, Effect::NotSent { .. })),
+            "{c}: {:?}",
+            out.effects
+        );
+        assert!(writes.lock().unwrap().is_empty(), "{c}");
+        assert_eq!(
+            s.data.entities["x://g/a"].get_bool("done"),
+            Some(false),
+            "{c}"
+        );
+    }
+}
+
 #[test]
 fn add_binds_the_form_and_a_nonce_and_lists_the_item() {
     let (mut s, writes) = session(groceries(), grocery_data(), false);
