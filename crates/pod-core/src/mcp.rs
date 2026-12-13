@@ -269,6 +269,35 @@ pub(crate) fn outward_reach_refused(has: Access, found: &[(String, String)]) -> 
     })
 }
 
+/// The refusal of a write below outward that would make the pod reach new
+/// web hosts (decision `mcp-access-levels`): `found` is (element or
+/// collection, host).
+pub fn new_hosts_refused(has: Access, found: &[(String, String)]) -> Value {
+    let hosts = found
+        .iter()
+        .map(|(_, h)| h.as_str())
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    json!({
+        "error": "access_too_low",
+        "needs": Access::Outward.id(),
+        "has": has.id(),
+        "reaches": found.iter().take(20).map(|(n, h)| json!({ "element": n, "host": h }))
+            .collect::<Vec<_>>(),
+        "detail": format!(
+            "Nothing was written: this would add a picture, link or address on a site the pod \
+             doesn't use yet ({}), and this connection has {} access. A picture's address is \
+             fetched when the user opens the screen, so it could carry the pod's data to that \
+             site. Use a site the pod already uses, or leave it out and tell the user: they can \
+             add it themselves, or raise this connection to outward in the app's Settings, \
+             Connected apps. Don't try to get around it.",
+            hosts.join(", "),
+            has.id()
+        ),
+    })
+}
+
 /// The scope of the credential calling the endpoint ([`authorized`]): an
 /// MCP credential's, else the pod token's session's.
 pub(crate) fn credential_scope(pod: &Pod, headers: &HeaderMap) -> crate::session::Scope {

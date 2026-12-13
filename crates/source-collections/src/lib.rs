@@ -796,6 +796,8 @@ async fn refusable_followed<T: Send + 'static>(
     let slot: Arc<std::sync::Mutex<Option<Value>>> = Default::default();
     let refused = slot.clone();
     let caps = adapter(pod).caps;
+    // Read here: the task-local doesn't reach the blocking thread.
+    let below = pod_core::mcp::call_access().filter(|a| *a < pod_core::mcp::Access::Outward);
     let r = pod
         .blocking(move |s| {
             // A journey walk's dry run (decision `journeys-and-dry-runs`):
@@ -828,23 +830,39 @@ async fn refusable_followed<T: Send + 'static>(
                     Err(rusqlite::Error::QueryReturnedNoRows)
                 });
             }
-            s.transaction(|tx| match f(tx)? {
-                // A scoped credential's grant (decision `mcp-grants`) holds
-                // for every row the call wrote, whichever collection.
-                Ok(_)
-                    if let Some(g) = pod_core::grant::active()
-                        && let Some(what) = db::grant_refusal(tx, &g)? =>
-                {
-                    let mut body = pod_core::grant::refusal(&what);
-                    body["status"] = json!(403);
-                    *refused.lock().unwrap_or_else(|e| e.into_inner()) = Some(body);
-                    Err(rusqlite::Error::QueryReturnedNoRows)
-                }
-                // The rows it changed move the computes that read them.
-                Ok(v) => Ok((v, follow::settle(tx, pod_core::util::now_secs(), caps)?)),
-                Err(body) => {
-                    *refused.lock().unwrap_or_else(|e| e.into_inner()) = Some(body);
-                    Err(rusqlite::Error::QueryReturnedNoRows)
+            s.transaction(|tx| {
+                let defs = db::defs_mark(tx)?;
+                match f(tx)? {
+                    // A scoped credential's grant (decision `mcp-grants`)
+                    // holds for every row the call wrote, whichever
+                    // collection.
+                    Ok(_)
+                        if let Some(g) = pod_core::grant::active()
+                            && let Some(what) = db::grant_refusal(tx, &g)? =>
+                    {
+                        let mut body = pod_core::grant::refusal(&what);
+                        body["status"] = json!(403);
+                        *refused.lock().unwrap_or_else(|e| e.into_inner()) = Some(body);
+                        Err(rusqlite::Error::QueryReturnedNoRows)
+                    }
+                    // Below outward, Claude's writes don't make the pod
+                    // reach a new site (decision `mcp-access-levels`).
+                    Ok(_)
+                        if let Some(has) = below
+                            && let Some(found) =
+                                Some(db::new_hosts(tx, defs)?).filter(|f| !f.is_empty()) =>
+                    {
+                        let mut body = pod_core::mcp::new_hosts_refused(has, &found);
+                        body["status"] = json!(403);
+                        *refused.lock().unwrap_or_else(|e| e.into_inner()) = Some(body);
+                        Err(rusqlite::Error::QueryReturnedNoRows)
+                    }
+                    // The rows it changed move the computes that read them.
+                    Ok(v) => Ok((v, follow::settle(tx, pod_core::util::now_secs(), caps)?)),
+                    Err(body) => {
+                        *refused.lock().unwrap_or_else(|e| e.into_inner()) = Some(body);
+                        Err(rusqlite::Error::QueryReturnedNoRows)
+                    }
                 }
             })
         })
