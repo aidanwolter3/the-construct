@@ -873,8 +873,9 @@ const OUTWARD_HISTORY: usize = 100;
 /// Refuse a write below outward that makes an element reach an outward
 /// action (an agent run or schedule, a jack, a sign-in or connection's
 /// access, a source's outward action such as a Pixelfed comment or post, a
-/// dangerous device command) none of its earlier versions reached
-/// (decision `mcp-access-levels`): the owner's tap would run it with the
+/// dangerous device command) none of its earlier versions reached, or a
+/// web host the pod doesn't reach ([`new_hosts`]) (decision
+/// `mcp-access-levels`): the owner's tap would run it with the
 /// owner's session, so a button is as outward as the call it makes. Each
 /// name the write moved is checked, followers re-sealed over a changed
 /// component too. In the write's transaction.
@@ -895,7 +896,7 @@ fn no_new_outward(
         *e = (*e).min(*seq);
     }
     let mut found = Vec::new();
-    for (name, before) in first {
+    for (&name, &before) in &first {
         let Some(id) = cstore::name(conn, name).map_err(store_err)? else {
             continue;
         };
@@ -917,11 +918,76 @@ fn no_new_outward(
         }
         found.extend(new.into_iter().map(|v| (name.to_owned(), v)));
     }
-    if found.is_empty() {
+    if !found.is_empty() {
+        return Err(crate::mcp::outward_reach_refused(has, &found));
+    }
+    let hosts = new_hosts(conn, &objects, &first).map_err(store_err)?;
+    if hosts.is_empty() {
         Ok(())
     } else {
-        Err(crate::mcp::outward_reach_refused(has, &found))
+        Err(crate::mcp::new_hosts_refused(has, &hosts))
     }
+}
+
+/// The web hosts the names a write below outward moved (each since its
+/// seq `first`) now reach that the pod didn't (decision
+/// `mcp-access-levels`): a picture, link or fetch on a host none of the
+/// pod's other live screens names and none of the moved names' earlier
+/// versions (the last [`OUTWARD_HISTORY`]) named. A picture is fetched
+/// when the owner opens the screen, so its address could carry what the
+/// write read out of the pod with no tap; a link with one. Hosts move
+/// freely between the moved names (a piece cut from one layout into
+/// another).
+fn new_hosts(
+    conn: &Connection,
+    objects: &ConnObjects<'_>,
+    first: &BTreeMap<&str, i64>,
+) -> rusqlite::Result<Vec<(String, String)>> {
+    let hosts_of = |id: &str| {
+        construct_elements::materialize(objects, id)
+            .map(|m| super::edit_groups::hosts_in(&m.node))
+            .unwrap_or_default()
+    };
+    let mut now = Vec::new();
+    for name in first.keys() {
+        if let Some(id) = cstore::name(conn, name)? {
+            let hosts = hosts_of(&id);
+            if !hosts.is_empty() {
+                now.push((*name, hosts));
+            }
+        }
+    }
+    if now.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut known = BTreeSet::new();
+    for (name, before) in first {
+        for entry in cstore::history(conn, name)?
+            .into_iter()
+            .filter(|e| e.seq < *before && !e.hash.is_empty())
+            .take(OUTWARD_HISTORY)
+        {
+            known.extend(hosts_of(&entry.hash));
+        }
+    }
+    let unknown = |known: &BTreeSet<String>| {
+        now.iter()
+            .flat_map(|(n, hs)| hs.iter().map(move |h| (*n, h)))
+            .filter(|(_, h)| !known.contains(*h))
+            .map(|(n, h)| (n.to_owned(), h.clone()))
+            .collect::<Vec<_>>()
+    };
+    if unknown(&known).is_empty() {
+        return Ok(Vec::new());
+    }
+    // The pod's other screens as clients draw them (a layout the write
+    // re-sealed over a changed component is one it moved).
+    for l in live_layouts(conn)? {
+        if !first.contains_key(l.name.as_str()) {
+            known.extend(super::edit_groups::hosts_in(&l.node));
+        }
+    }
+    Ok(unknown(&known))
 }
 
 /// What a write makes a device fetch: `{objects, bytes}` for a client on a

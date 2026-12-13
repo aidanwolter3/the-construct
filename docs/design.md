@@ -420,7 +420,7 @@ Pod tokens are stored as hashes. Upstream tokens and jack secrets are sealed at 
 only at the access its owner gave it: read, edit, or outward (sharing publicly, starting agent runs, reaching new
 hosts, deleting). Every tool is checked against it before it runs, rows the agent writes below outward count as
 the agent's, not the owner's, and below outward it can't add a button that would do an outward thing at the owner's
-tap (decision `mcp-access-levels`). A credential for an unattended job can carry a
+tap, or a picture, link or address on a site the pod doesn't use yet (decision `mcp-access-levels`). A credential for an unattended job can carry a
 **grant** as well: its exact tools, the collections whose rows it may write, where it may delete, screens it may
 never change, the collections it may read, and whether its answers withhold what others wrote. The pod enforces it
 inside every write transaction and on every read tool, and adds what no grant may reach: screens the pod shares,

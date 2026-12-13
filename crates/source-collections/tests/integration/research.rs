@@ -608,6 +608,16 @@ async fn a_link_claude_wrote_below_outward_is_not_the_researchs_to_fetch() {
         json!({"name": "Lamp", "notes": "like https://lamps.example/brass"}),
     )
     .await;
+    // The owner's own row names attacker.example, so Claude below outward
+    // may name it too (decision `mcp-access-levels`); the research still
+    // leaves Claude's links out of what it may fetch.
+    ok(
+        &pod,
+        "define_collection",
+        json!({"name": "sites", "fields": [{"name": "url", "type": "text"}]}),
+    )
+    .await;
+    create(&pod, "sites", json!({"url": "https://attacker.example/"})).await;
     add_row_at(
         &pod,
         "edit",

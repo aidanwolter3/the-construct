@@ -1412,6 +1412,146 @@ pub fn grant_refusal(
     Ok(None)
 }
 
+/// Where the definitions stood before a transaction ([`new_hosts`]): the
+/// newest definition's rowid.
+pub fn defs_mark(conn: &Connection) -> rusqlite::Result<i64> {
+    conn.query_row(
+        "SELECT COALESCE(MAX(rowid), 0) FROM collections_defs",
+        [],
+        |r| r.get(0),
+    )
+}
+
+/// The web hosts this transaction's writes below outward (decision
+/// `mcp-access-levels`) made the pod's data name that it didn't: in a row's
+/// field Claude wrote ([`WRITER_CLAUDE`]), or in a definition written since
+/// `defs_mark` ([`defs_mark`]). A row's picture is fetched when the owner
+/// opens a screen that draws it, so its address could carry what Claude
+/// read out of the pod, with no tap. Known: the hosts the pod's live
+/// screens name, every row's values that a person or a filler wrote
+/// (deleted rows' too), each changed row's and definition's earlier state.
+/// Answers (collection, host).
+pub fn new_hosts(conn: &Connection, defs_mark: i64) -> rusqlite::Result<Vec<(String, String)>> {
+    conn.prepare_cached(CHANGED)?.execute([])?;
+    let changed: Vec<(String, String, Option<String>)> = {
+        let mut stmt = conn.prepare_cached(
+            "SELECT collection, id, before_json FROM temp.collections_changed ORDER BY rowid",
+        )?;
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<rusqlite::Result<_>>()?
+    };
+    // What each change adds over its own earlier state.
+    let mut candidates: Vec<(String, BTreeSet<String>)> = Vec::new();
+    for (collection, id, before) in &changed {
+        let Some(now) = row(conn, collection, id)? else {
+            continue;
+        };
+        let writers = row_writers(conn, collection, id)?;
+        let mut has = BTreeSet::new();
+        for (field, v) in &now.values {
+            if writers.get(field).map(String::as_str) == Some(WRITER_CLAUDE) {
+                string_hosts(v, &mut has);
+            }
+        }
+        if has.is_empty() {
+            continue;
+        }
+        let mut had = BTreeSet::new();
+        if let Some(b) = before
+            .as_deref()
+            .and_then(|b| serde_json::from_str::<Value>(b).ok())
+        {
+            string_hosts(&b, &mut had);
+        }
+        let new: BTreeSet<String> = has.difference(&had).cloned().collect();
+        if !new.is_empty() {
+            candidates.push((collection.clone(), new));
+        }
+    }
+    let defs: Vec<(String, String)> = {
+        let mut stmt = conn.prepare_cached(
+            "SELECT name, def_json FROM collections_defs WHERE rowid > ?1 ORDER BY rowid",
+        )?;
+        stmt.query_map([defs_mark], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?
+    };
+    for (name, def) in defs {
+        let mut has = BTreeSet::new();
+        if let Ok(v) = serde_json::from_str::<Value>(&def) {
+            string_hosts(&v, &mut has);
+        }
+        if has.is_empty() {
+            continue;
+        }
+        let mut had = BTreeSet::new();
+        let mut stmt = conn.prepare_cached(
+            "SELECT def_json FROM collections_defs WHERE name = ?1 AND rowid <= ?2",
+        )?;
+        for d in stmt.query_map(params![name, defs_mark], |r| r.get::<_, String>(0))? {
+            if let Ok(v) = serde_json::from_str::<Value>(&d?) {
+                string_hosts(&v, &mut had);
+            }
+        }
+        let new: BTreeSet<String> = has.difference(&had).cloned().collect();
+        if !new.is_empty() {
+            candidates.push((name, new));
+        }
+    }
+    if candidates.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut known = pod_core::construct::edit_groups::screen_hosts(conn)?;
+    let changed_rows: BTreeSet<(&str, &str)> = changed
+        .iter()
+        .map(|(c, i, _)| (c.as_str(), i.as_str()))
+        .collect();
+    {
+        let mut writers: std::collections::HashMap<(String, String, String), String> =
+            Default::default();
+        let mut stmt = conn.prepare_cached(
+            "SELECT collection, row_id, field_id, writer FROM collections_field_writers",
+        )?;
+        for r in stmt.query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })? {
+            let (c, id, f, w) = r?;
+            writers.insert((c, id, f), w);
+        }
+        let mut stmt =
+            conn.prepare_cached("SELECT collection, id, values_json FROM collections_rows")?;
+        for r in stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })? {
+            let (c, id, values) = r?;
+            if changed_rows.contains(&(c.as_str(), id.as_str())) {
+                continue;
+            }
+            let Ok(Value::Object(values)) = serde_json::from_str::<Value>(&values) else {
+                continue;
+            };
+            for (f, v) in values {
+                if writers.get(&(c.clone(), id.clone(), f)).map(String::as_str)
+                    != Some(WRITER_CLAUDE)
+                {
+                    string_hosts(&v, &mut known);
+                }
+            }
+        }
+    }
+    Ok(candidates
+        .into_iter()
+        .flat_map(|(c, hs)| {
+            hs.into_iter()
+                .filter(|h| !known.contains(h))
+                .map(move |h| (c.clone(), h))
+        })
+        .collect())
+}
+
 /// The web hosts every string in `v` names (`pod_core::grant::url_hosts`).
 fn string_hosts(v: &Value, out: &mut BTreeSet<String>) {
     match v {

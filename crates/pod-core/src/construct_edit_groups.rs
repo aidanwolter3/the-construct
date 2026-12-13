@@ -476,6 +476,14 @@ fn collect_calls(v: &Value, out: &mut Calls) {
     }
 }
 
+/// The web hosts `v` names: every address in any of its strings (an
+/// image's `url`, a link's, a fetch's, one inside a text).
+pub fn hosts_in(v: &Value) -> BTreeSet<String> {
+    let mut calls = Calls::default();
+    collect_calls(v, &mut calls);
+    calls.hosts
+}
+
 /// The web hosts the pod's live screens use (every layout as clients draw
 /// it, components expanded): the only ones a granted credential's rows may
 /// name and the pod fetches from for it (`crate::grant::for_call`).
