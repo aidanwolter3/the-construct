@@ -1,0 +1,108 @@
+{
+  "note": "First version: the failed-load line with Try again that screens of different layouts (a post's comments, a settings screen) draw by hand under their header",
+  "component": {
+    "doc": "A screen's failed load, shown only while it failed (local://screen#error): the error in Caption text in the error colour, then Try again at the far end, which loads `data` again. Put it under a header you draw yourself, before the scrolling content; core:screen_scaffold draws one with its `data`. The paddings are left out while 0.",
+    "params": [
+      {
+        "name": "data",
+        "type": "text",
+        "doc": "The path Try again loads: the screen's own data (such as /v1/jacks/screen?id=$route.id).",
+        "required": true
+      },
+      {
+        "name": "label",
+        "type": "text",
+        "doc": "The button's label.",
+        "default": "Try again"
+      },
+      {
+        "name": "style",
+        "type": "text",
+        "doc": "The button's core://Button style (Secondary, Text); empty for the primary face.",
+        "default": "Secondary"
+      },
+      {
+        "name": "padding_h",
+        "type": "number",
+        "doc": "Space at each end of the row, in dp.",
+        "default": 0
+      },
+      {
+        "name": "padding_v",
+        "type": "number",
+        "doc": "Space above and below the row, in dp.",
+        "default": 0
+      }
+    ],
+    "template": {
+      "type": "core://Conditional",
+      "value": "${local://screen#error}",
+      "content": {
+        "type": "core://Row",
+        "align": "Center",
+        "padding_h_dp": {
+          "type": "core://IfArg",
+          "arg": "padding_h",
+          "then": "$arg.padding_h"
+        },
+        "padding_v_dp": {
+          "type": "core://IfArg",
+          "arg": "padding_v",
+          "then": "$arg.padding_v"
+        },
+        "spacing_dp": 8,
+        "children": [
+          {
+            "type": "core://Box",
+            "content_color": "${local://theme#error}",
+            "content": {
+              "type": "core://Text",
+              "value_expr": "${local://screen#error}",
+              "style": "Caption"
+            }
+          },
+          {
+            "type": "core://Spacer"
+          },
+          {
+            "type": "core://Button",
+            "label": "$arg.label",
+            "style": {
+              "type": "core://IfArg",
+              "arg": "style",
+              "then": "$arg.style"
+            },
+            "on_click": {
+              "intent": "action.data.load",
+              "path": "$arg.data"
+            }
+          }
+        ]
+      }
+    },
+    "examples": [
+      {
+        "args": {
+          "data": "/v1/jacks/screen?id=$route.id"
+        },
+        "note": "a settings screen's failed load, flush with the column it sits in"
+      },
+      {
+        "args": {
+          "data": "/v1/pixelfed/screens/comments?post_id=$route.id",
+          "padding_h": 20,
+          "padding_v": 4
+        },
+        "note": "a post's comments that failed to load, inset under the header"
+      },
+      {
+        "args": {
+          "data": "/v1/connected-apps/screen",
+          "label": "Reload",
+          "style": "Text"
+        },
+        "note": "a quieter text button with its own label"
+      }
+    ]
+  }
+}
