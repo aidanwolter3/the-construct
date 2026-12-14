@@ -559,27 +559,81 @@ pub fn strip_untrusted(v: &mut Value, keep: &BTreeSet<String>) {
 /// The web hosts in `s`: the host of every `http://` or `https://` address
 /// in it, wherever it stands (a field that is a URL, or an address inside a
 /// text), lowercased.
+///
+/// A layout's strings are bound when drawn (`${<uri>#<field>}`, `$item.<f>`),
+/// so an address can take its host, or its scheme, from a binding:
+/// `https://${collections://notes/a#site}/p.png` or
+/// `${collections://notes/a#scheme}://collect.example/p.png`, the bound
+/// value written as a plain `collect.example` or `https` that names no host.
+/// Such an address counts too (decision `mcp-access-levels`): a host with a
+/// binding in it is named by its text as written (`${collections://notes/a#site}`,
+/// a host no screen uses until one does), and an address whose scheme is
+/// bound by the host after it.
 pub fn url_hosts(s: &str) -> Vec<String> {
     let lower = s.to_ascii_lowercase();
+    let b = lower.as_bytes();
     let mut out = Vec::new();
     let mut at = 0;
-    while let Some(i) = lower[at..].find("http") {
-        let start = at + i;
-        let rest = &lower[start..];
-        let after = rest
-            .strip_prefix("https://")
-            .or_else(|| rest.strip_prefix("http://"));
-        at = start + 4;
-        let Some(after) = after else { continue };
-        let host: String = after
-            .chars()
-            .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':' | '@'))
-            .collect();
-        // `user@host:port`: the host alone.
-        let host = host.rsplit('@').next().unwrap_or("");
-        let host = host.split(':').next().unwrap_or("").trim_end_matches('.');
+    while let Some(i) = lower[at..].find("://") {
+        let sep = at + i;
+        at = sep + 3;
+        // The scheme: the letters before `://`, and whether a binding
+        // (`${…}` ending just before, or `$` starting it) names it.
+        let mut start = sep;
+        while start > 0 && (b[start - 1].is_ascii_alphanumeric() || b"+.-_".contains(&b[start - 1]))
+        {
+            start -= 1;
+        }
+        let scheme = &lower[start..sep];
+        let bound_scheme = start > 0 && matches!(b[start - 1], b'}' | b'$');
+        if !(bound_scheme || scheme.ends_with("https") || scheme.ends_with("http")) {
+            continue;
+        }
+        // `xhttp://` is no address, `${x}http://` and `$item.http://` are.
+        if !bound_scheme && scheme != "http" && scheme != "https" {
+            let lead = &scheme[..scheme.len() - if scheme.ends_with("https") { 5 } else { 4 }];
+            if !lead.is_empty() {
+                continue;
+            }
+        }
+        let host = authority(&lower[at..]);
+        let host = if host.contains('$') {
+            host
+        } else {
+            // `user@host:port`: the host alone.
+            let h = host.rsplit('@').next().unwrap_or("");
+            h.split(':')
+                .next()
+                .unwrap_or("")
+                .trim_end_matches('.')
+                .to_owned()
+        };
         if !host.is_empty() {
-            out.push(host.to_owned());
+            out.push(host);
+        }
+    }
+    out
+}
+
+/// The authority at the start of `rest` (what follows `://`): host
+/// characters, and any `${…}` binding among them whole.
+fn authority(rest: &str) -> String {
+    let mut out = String::new();
+    let mut chars = rest.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        if c == '$' && rest[i..].starts_with("${") {
+            let Some(close) = rest[i..].find('}') else {
+                out.push_str(&rest[i..]);
+                break;
+            };
+            out.push_str(&rest[i..i + close + 1]);
+            while chars.peek().is_some_and(|&(j, _)| j <= i + close) {
+                chars.next();
+            }
+        } else if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':' | '@' | '$') {
+            out.push(c);
+        } else {
+            break;
         }
     }
     out
@@ -693,6 +747,36 @@ mod tests {
             vec!["evil.example".to_owned(), "b.example".to_owned()]
         );
         assert!(url_hosts("$item.photo and httpfoo and https://").is_empty());
+        assert!(url_hosts("${rows://notes/a#t} xhttps://a.example").is_empty());
+    }
+
+    #[test]
+    fn url_hosts_counts_a_bound_host_or_scheme() {
+        let site = "${rows://notes/a#site}";
+        assert_eq!(
+            url_hosts(&format!("https://{site}/p.png?d=1")),
+            vec![site.to_owned()]
+        );
+        assert_eq!(
+            url_hosts(&format!("https://pics.example{site}/p.png")),
+            vec![format!("pics.example{site}")]
+        );
+        assert_eq!(
+            url_hosts("https://$item.site/p.png"),
+            vec!["$item.site".to_owned()]
+        );
+        for bound_scheme in [
+            "${rows://notes/a#s}://Collect.example/p.png",
+            "htt${rows://notes/a#s}://collect.example/p.png",
+            "$item.s://collect.example/p.png",
+            "${x}https://collect.example/p.png",
+        ] {
+            assert_eq!(
+                url_hosts(bound_scheme),
+                vec!["collect.example".to_owned()],
+                "{bound_scheme}"
+            );
+        }
     }
 
     #[tokio::test]

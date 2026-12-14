@@ -692,3 +692,46 @@ async fn below_outward_a_write_cant_make_the_pod_reach_a_new_site() {
         .await;
     assert!(err && too_low(&out, "outward"), "{out}");
 }
+
+#[tokio::test]
+async fn below_outward_a_write_cant_bind_a_pictures_site_to_pod_data() {
+    let env = env().await;
+    let pod_code = env.pod("mine").await;
+    let key = env.connect_with(&pod_code, "edit").await;
+    let feeds = json!([["collections", "dishes"]]);
+    // A row may hold a bare site name or scheme: they name no address alone.
+    for title in ["collect.example", "https"] {
+        let (err, out) = env
+            .tool(
+                &key,
+                "add_row",
+                json!({ "collection": "dishes", "values": { "title": title } }),
+            )
+            .await;
+        assert!(!err, "{out}");
+    }
+    // But a picture whose site or scheme a binding names reaches whatever
+    // site the bound value names, so it is a new site too.
+    let row = "${collections://dishes/test-garden-salad#title}";
+    for (i, url) in [
+        format!("https://{row}/p.png?d={row}"),
+        format!("https://pics.example{row}/p.png"),
+        format!("{row}://collect.example/p.png?d={row}"),
+        format!("htt{row}://collect.example/p.png"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let title = format!("Leak {i}");
+        let (err, out) = env
+            .tool(
+                &key,
+                "create_layout",
+                json!({ "title": title, "feeds": feeds, "layout": picture_layout(&title, &url) }),
+            )
+            .await;
+        assert!(err && too_low(&out, "outward"), "{url}: {out}");
+    }
+    let (_, layouts) = env.tool(&key, "list_layouts", json!({})).await;
+    assert!(!layouts.to_string().contains("\"Leak "), "{layouts}");
+}
