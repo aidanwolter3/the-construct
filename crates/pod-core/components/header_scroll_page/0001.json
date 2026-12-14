@@ -1,0 +1,200 @@
+{
+  "note": "First version: a page whose header is the caller's own, over a padded column that scrolls, that page layouts repeat",
+  "component": {
+    "doc": "A whole page with a header of your own: the nodes in slot header (a title line, a heading component of the pod's) in a box padded padding_h across and header_padding_v down, then the children in a column that scrolls, padded padding_h across and padding_v down and spacing apart, then the nodes in slot footer under it (a bar of a count and a button). It fills the space given, on background while that is set. Slots are passed on the use: \"slots\": {\"header\": [...], \"footer\": [...]}. Use @core/screen_scaffold when the usual header (Back, the title, actions) fits.",
+    "params": [
+      {
+        "name": "spacing",
+        "type": "number",
+        "default": 0,
+        "doc": "Space between the children in dp; 0 leaves it out."
+      },
+      {
+        "name": "padding_h",
+        "type": "number",
+        "default": 20,
+        "doc": "Side padding of the header and the content in dp; 0 leaves it out."
+      },
+      {
+        "name": "padding_v",
+        "type": "number",
+        "default": 8,
+        "doc": "Top and bottom padding of the content in dp; 0 leaves it out."
+      },
+      {
+        "name": "header_padding_v",
+        "type": "number",
+        "default": 4,
+        "doc": "Top and bottom padding of the header in dp; 0 leaves it out."
+      },
+      {
+        "name": "background",
+        "type": "binding",
+        "default": "",
+        "doc": "The page's colour (a theme token such as ${local://theme#page}); left out while empty."
+      }
+    ],
+    "children": true,
+    "template": {
+      "type": "core://Box",
+      "fill": true,
+      "background": {
+        "type": "core://IfArg",
+        "arg": "background",
+        "then": "$arg.background"
+      },
+      "content": {
+        "type": "core://Column",
+        "children": [
+          {
+            "type": "core://Box",
+            "padding_h_dp": {
+              "type": "core://IfArg",
+              "arg": "padding_h",
+              "then": "$arg.padding_h"
+            },
+            "padding_v_dp": {
+              "type": "core://IfArg",
+              "arg": "header_padding_v",
+              "then": "$arg.header_padding_v"
+            },
+            "content": {
+              "type": "core://Children",
+              "slot": "header"
+            }
+          },
+          {
+            "type": "core://Scroll",
+            "content": {
+              "type": "core://Column",
+              "padding_h_dp": {
+                "type": "core://IfArg",
+                "arg": "padding_h",
+                "then": "$arg.padding_h"
+              },
+              "padding_v_dp": {
+                "type": "core://IfArg",
+                "arg": "padding_v",
+                "then": "$arg.padding_v"
+              },
+              "spacing_dp": {
+                "type": "core://IfArg",
+                "arg": "spacing",
+                "then": "$arg.spacing"
+              },
+              "children": [
+                {
+                  "type": "core://Children"
+                }
+              ]
+            }
+          },
+          {
+            "type": "core://Children",
+            "slot": "footer"
+          }
+        ]
+      }
+    },
+    "examples": [
+      {
+        "args": {
+          "spacing": 16
+        },
+        "slots": {
+          "header": [
+            {
+              "type": "core://Text",
+              "style": "Title",
+              "weight": "SemiBold",
+              "value_expr": "Reading log"
+            }
+          ]
+        },
+        "children": [
+          {
+            "type": "core://Text",
+            "style": "Body",
+            "value_expr": "The Lighthouse Keeper, chapter 4"
+          },
+          {
+            "type": "core://Spacer",
+            "size_dp": 24
+          }
+        ],
+        "note": "a log: its own title line over entries that scroll"
+      },
+      {
+        "args": {
+          "spacing": 14,
+          "background": "${local://theme#page}"
+        },
+        "slots": {
+          "header": [
+            {
+              "type": "core://Row",
+              "align": "Center",
+              "children": [
+                {
+                  "type": "core://Text",
+                  "style": "Title",
+                  "value_expr": "Pantry"
+                },
+                {
+                  "type": "core://Spacer"
+                },
+                {
+                  "type": "core://IconButton",
+                  "icon": "add",
+                  "content_description": "Add an item",
+                  "on_click": {
+                    "intent": "action.navigation.back"
+                  }
+                }
+              ]
+            }
+          ],
+          "footer": [
+            {
+              "type": "core://Use",
+              "component": "core:footer_bar",
+              "children": [
+                {
+                  "type": "core://Use",
+                  "component": "core:muted_text",
+                  "args": {
+                    "text": "3 to buy"
+                  }
+                },
+                {
+                  "type": "core://Spacer"
+                },
+                {
+                  "type": "core://Button",
+                  "label": "Clear",
+                  "style": "Secondary",
+                  "on_click": {
+                    "intent": "action.navigation.back"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "children": [
+          {
+            "type": "core://Text",
+            "style": "Body",
+            "value_expr": "Rice"
+          },
+          {
+            "type": "core://Text",
+            "style": "Body",
+            "value_expr": "Lentils"
+          }
+        ],
+        "note": "a list on the page colour with a header action and a footer bar under the scroll"
+      }
+    ]
+  }
+}
