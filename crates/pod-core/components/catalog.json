@@ -95,6 +95,10 @@
     "category": "scaffold",
     "use_when": "A root page's header: a title on the left, icon buttons on the right, no Back."
   },
+  "header_scroll_page": {
+    "category": "scaffold",
+    "use_when": "A whole page whose header is your own (a heading component of the pod's) over a padded column that scrolls, with an optional footer. @core/screen_scaffold draws the usual header."
+  },
   "icon_row": {
     "category": "row",
     "use_when": "A row that leads with an icon: a title, one muted line, optional trailing text and a ›. The usual row of a menu or a list."
