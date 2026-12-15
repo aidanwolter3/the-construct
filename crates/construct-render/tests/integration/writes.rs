@@ -177,6 +177,7 @@ fn an_endpoint_bound_out_of_its_path_is_not_sent() {
     for c in [
         "../pixelfed/posts/comment#",
         "%2e%2e/agents/runs/create?",
+        "..\\pixelfed\\posts\\comment?",
         "ok#",
     ] {
         let d = json!({ "entities": { "x://g/a": { "id": "a", "name": "Eggs", "done": false,
