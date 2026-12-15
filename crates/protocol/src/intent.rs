@@ -364,10 +364,15 @@ pub fn is_device_owned(uri: &str) -> bool {
 /// `/v1/agents/runs`, drops `#…` and strips tabs and newlines, so an endpoint
 /// whose later segment is bound to a value (`/v1/collections/$item.c/create`
 /// with `c` = `../pixelfed/posts/comment#`) would otherwise call an action
-/// the pod's access checks never saw (decision `mcp-access-levels`). Clients
-/// refuse such a write unsent.
+/// the pod's access checks never saw (decision `mcp-access-levels`). A
+/// parser also reads `\` in an http(s) path as `/` (so `..\` is a dot
+/// segment) and strips leading and trailing spaces, so a backslash anywhere
+/// and a space at either end count too. Clients refuse such a write unsent.
 pub fn endpoint_names_its_path(endpoint: &str) -> bool {
-    if endpoint.contains('#') || endpoint.chars().any(char::is_control) {
+    if endpoint.contains(['#', '\\'])
+        || endpoint.chars().any(char::is_control)
+        || endpoint.trim_matches(' ') != endpoint
+    {
         return false;
     }
     let path = endpoint.split('?').next().unwrap_or("");
@@ -464,6 +469,11 @@ mod endpoint_tests {
             "/v1/collections/.\t./agents/runs",
             "/v1/collections/c\n/create",
             "/v1/collections/..",
+            "/v1/collections/..\\pixelfed\\posts\\comment?/create",
+            "/v1/collections/.%2e\\agents/runs",
+            "/v1/collections/c\\create",
+            "/v1/agents/runs/x/.. ",
+            " /v1/collections/c/create",
         ] {
             assert!(!endpoint_names_its_path(bad), "{bad:?}");
         }

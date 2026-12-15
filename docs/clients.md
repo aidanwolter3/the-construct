@@ -303,7 +303,8 @@ compromised pod would get past that alone, so the engine also refuses on its own
 
 - **Requests stay on the pod.** A mutation's, create's or session's endpoint must be a path on the pod: one leading
   `/`, no `//` or `\`, and `base URL + endpoint` keeps the pod's origin. It must also reach the path it names: no
-  `.` or `..` segment (`%2e` too), no `#` and no control character, which a URL parser would resolve, drop or strip
+  `.` or `..` segment (`%2e` too), no `\` (read as `/`, so `..\` climbs), no `#`, no control character and no
+  space at either end, which a URL parser would resolve, drop or strip
   (a later segment bound at the tap, `/v1/collections/$item.c/create` with `c` = `../agents/runs#`, would otherwise
   call an action the pod's access checks never saw; the renderer refuses those too, for the web client and the
   simulator: `protocol::endpoint_names_its_path`). Anything else (`.evil.example/x`,
