@@ -1,0 +1,87 @@
+{
+  "note": "First version: a section's quiet heading with something at the end of its line (a count, a link, a hint), that layouts repeat",
+  "component": {
+    "doc": "A section's quiet heading with something at the end of its line: core:section_label on one centred row, then a Spacer, then its children at the far end (a muted count, a text link such as Clear or See all, a short hint), spacing apart. Put it above the section's grouped card or list. For the heading alone use core:section_label; for a heading with the space around it over its content use core:titled_section.",
+    "params": [
+      {
+        "name": "text",
+        "type": "text",
+        "required": true,
+        "doc": "The heading (bindings allowed)."
+      },
+      {
+        "name": "spacing",
+        "type": "number",
+        "default": 8,
+        "doc": "Space between the heading and what follows in dp; 0 leaves it out."
+      }
+    ],
+    "children": true,
+    "template": {
+      "type": "core://Row",
+      "align": "Center",
+      "spacing_dp": {
+        "type": "core://IfArg",
+        "arg": "spacing",
+        "then": "$arg.spacing"
+      },
+      "children": [
+        {
+          "type": "core://Use",
+          "component": "core:section_label",
+          "args": {
+            "text": "$arg.text"
+          }
+        },
+        {
+          "type": "core://Spacer"
+        },
+        {
+          "type": "core://Children"
+        }
+      ]
+    },
+    "examples": [
+      {
+        "args": {
+          "text": "Saved"
+        },
+        "children": [
+          {
+            "type": "core://Use",
+            "component": "core:muted_text",
+            "args": {
+              "text": "$count saved",
+              "style": "Caption",
+              "count": {
+                "query_key": "collection:bookmarks",
+                "zero_text": "Nothing saved"
+              }
+            }
+          }
+        ],
+        "note": "a heading with how many rows its list has at the end"
+      },
+      {
+        "args": {
+          "text": "Done",
+          "spacing": 0
+        },
+        "children": [
+          {
+            "type": "core://Use",
+            "component": "core:text_link",
+            "args": {
+              "label": "Clear",
+              "description": "Clear done items",
+              "on_click": {
+                "intent": "action.navigation.back"
+              }
+            }
+          }
+        ],
+        "note": "a heading with a quiet action at the end, no extra spacing"
+      }
+    ]
+  }
+}

@@ -171,6 +171,10 @@
     "category": "row",
     "use_when": "A quiet heading above a grouped card: a month, a settings group."
   },
+  "section_label_row": {
+    "category": "row",
+    "use_when": "A section's quiet heading with something at the end of its line: a count, Clear or See all, a short hint."
+  },
   "stat": {
     "category": "primitive",
     "use_when": "A number with a label under it: a count tile, one cell of a row of figures."
