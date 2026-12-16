@@ -138,3 +138,13 @@ address, passed both the layout's and the row's check and sent the data to that 
 screen. `grant::url_hosts` now counts such an address: a host with a binding in it is named by its text as written
 (`${collections://notes/a#site}`, new until a screen already uses that same binding there), and an address whose scheme
 a binding names by the host after it. Scoped grants' additive check reads hosts the same way.
+
+Since then too (2026-12-16, security audit): `grant::url_hosts` still took the host as the run of host letters
+right after `://`, but a URL parser (the native image route's, the image proxy's, a browser's) reads more:
+`https:///collect.example/…` and `https://\collect.example/…` (extra slashes and backslashes skipped),
+`https://%63ollect.example/…` (percent-decoded), `https://[2001:db8::1]/…`, `https://pics.example。evil.example/…`
+(an ideographic full stop is a dot) and a tab or newline inside the host (dropped). Each gave no host, or only a
+known one's prefix, and passed. The authority now runs to the `/`, `\`, `?` or `#` that ends it and its host is
+the one `reqwest::Url` parses (an authority no parser reads counts as written); in an address that is the whole
+string tabs and newlines are dropped as a parser drops them, while one inside a text still ends at the
+whitespace and punctuation that end it in prose.
