@@ -596,17 +596,17 @@ pub fn url_hosts(s: &str) -> Vec<String> {
                 continue;
             }
         }
-        let host = authority(&lower[at..]);
-        let host = if host.contains('$') {
-            host
+        // An address that is the whole string (a picture's or link's
+        // `url`) is read as a URL parser reads it; one inside a text ends
+        // where prose ends it too.
+        let pre = lower[..start].trim_start_matches(|c: char| c <= ' ');
+        let whole = pre.is_empty()
+            || (bound_scheme && !pre.contains(|c: char| c.is_whitespace() || "(<\"'".contains(c)));
+        let raw = authority(&lower[at..], whole);
+        let host = if raw.contains('$') {
+            raw
         } else {
-            // `user@host:port`: the host alone.
-            let h = host.rsplit('@').next().unwrap_or("");
-            h.split(':')
-                .next()
-                .unwrap_or("")
-                .trim_end_matches('.')
-                .to_owned()
+            parsed_host(&raw)
         };
         if !host.is_empty() {
             out.push(host);
@@ -615,9 +615,15 @@ pub fn url_hosts(s: &str) -> Vec<String> {
     out
 }
 
-/// The authority at the start of `rest` (what follows `://`): host
-/// characters, and any `${…}` binding among them whole.
-fn authority(rest: &str) -> String {
+/// The authority at the start of `rest` (what follows `://`) as a URL
+/// parser finds it: past any further `/` or `\\`, up to the `/`, `\\`, `?` or
+/// `#` that ends it, any `${…}` binding among it whole. In an address that
+/// is the whole string (`whole`) tabs and newlines are dropped, as a parser
+/// drops them; in a text, the whitespace and punctuation that end an
+/// address in prose end it too.
+fn authority(rest: &str, whole: bool) -> String {
+    let skip = |c: char| whole && matches!(c, '\t' | '\n' | '\r');
+    let rest = rest.trim_start_matches(|c: char| matches!(c, '/' | '\\') || skip(c));
     let mut out = String::new();
     let mut chars = rest.char_indices().peekable();
     while let Some((i, c)) = chars.next() {
@@ -630,13 +636,32 @@ fn authority(rest: &str) -> String {
             while chars.peek().is_some_and(|&(j, _)| j <= i + close) {
                 chars.next();
             }
-        } else if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':' | '@' | '$') {
-            out.push(c);
-        } else {
+        } else if skip(c) {
+            continue;
+        } else if matches!(c, '/' | '\\' | '?' | '#')
+            || (!whole
+                && (c.is_whitespace()
+                    || "\"'<>()`{}|^,;!*".contains(c)
+                    || (c == ']' && !out.contains('['))))
+        {
             break;
+        } else {
+            out.push(c);
         }
     }
     out
+}
+
+/// The host a URL parser reads in the authority `raw` (no bindings):
+/// percent-decoded, IDNA-mapped (`。` is a dot), the userinfo and port
+/// dropped, an IP literal as `[…]`, lowercased, without a trailing dot. An
+/// authority no parser reads counts as written.
+fn parsed_host(raw: &str) -> String {
+    let host = reqwest::Url::parse(&format!("http://{raw}/"))
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_owned))
+        .unwrap_or_else(|| raw.to_owned());
+    host.to_ascii_lowercase().trim_end_matches('.').to_owned()
 }
 
 tokio::task_local! {
@@ -748,6 +773,41 @@ mod tests {
         );
         assert!(url_hosts("$item.photo and httpfoo and https://").is_empty());
         assert!(url_hosts("${rows://notes/a#t} xhttps://a.example").is_empty());
+    }
+
+    #[test]
+    fn url_hosts_reads_the_host_a_url_parser_reads() {
+        for (url, host) in [
+            ("https:///collect.example/p.png?d=1", "collect.example"),
+            ("https://\\collect.example/p.png", "collect.example"),
+            ("https://%63ollect.example/p.png", "collect.example"),
+            (
+                "https://pics.example\u{3002}collect.example/p.png",
+                "pics.example.collect.example",
+            ),
+            (
+                "https://pics.example\n.collect.example/p.png",
+                "pics.example.collect.example",
+            ),
+            (
+                "https://pics.exa\tmple@collect.example/p.png",
+                "collect.example",
+            ),
+            ("https://[2001:db8::1]/p.png", "[2001:db8::1]"),
+            (
+                "https://pics.example(.collect.example/p.png",
+                "pics.example(.collect.example",
+            ),
+            ("https://pics.example:8080/p.png", "pics.example"),
+        ] {
+            assert_eq!(url_hosts(url), vec![host.to_owned()], "{url:?}");
+        }
+        // In a text an address ends where prose ends it.
+        assert_eq!(
+            url_hosts("Visit https://a.example, (or https://b.example) [https://c.example]!\nThen"),
+            vec!["a.example", "b.example", "c.example"]
+        );
+        assert_eq!(url_hosts("See https://a.example\nThen"), vec!["a.example"]);
     }
 
     #[test]
