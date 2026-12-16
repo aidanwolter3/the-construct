@@ -31,6 +31,10 @@
     "category": "container",
     "use_when": "A card that opens something, with a › at its end: a banner or a link to another screen."
   },
+  "chevron_row": {
+    "category": "row",
+    "use_when": "A row that opens something, ending in a muted ›, inside a Tappable: a settings row in a grouped card, a list item that opens its screen, a choice on a sheet."
+  },
   "choice_chip": {
     "category": "pattern",
     "use_when": "One choice among several that a tap writes to a row's field or keeps as a draft: a kind, a time slot, a day."

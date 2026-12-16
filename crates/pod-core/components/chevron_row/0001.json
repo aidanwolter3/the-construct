@@ -1,0 +1,137 @@
+{
+  "note": "First version: a row of your own content with a muted › at its end, that layouts repeat for rows that open something",
+  "component": {
+    "doc": "A row that opens something: its children on one centred row, then a muted › (Title text in the muted text colour) at the end. Put it in a core://Tappable that opens what the row leads to. Put a core://Spacer last among the children to push the › to the far end (after a title, or a title over a muted line), or let a child that fills take the width. With background the row sits on that colour (a card row of a grouped list); without it, it takes its parent's (a row of a core:grouped_card with dividers between). For a card with its own corners use core:chevron_card; for a list row of a title, a muted line and a leading icon use core:item_row.",
+    "params": [
+      {
+        "name": "padding_h",
+        "type": "number",
+        "default": 16,
+        "doc": "Space at the row's start and end in dp."
+      },
+      {
+        "name": "padding_v",
+        "type": "number",
+        "default": 12,
+        "doc": "Space above and below the row in dp."
+      },
+      {
+        "name": "spacing",
+        "type": "number",
+        "default": 8,
+        "doc": "Space between the row's pieces in dp; 0 leaves it out."
+      },
+      {
+        "name": "background",
+        "type": "text",
+        "default": "",
+        "doc": "A colour (a theme token such as ${local://theme#card}) the row sits on. Left out, it has none of its own."
+      }
+    ],
+    "children": true,
+    "template": {
+      "type": "core://IfArg",
+      "arg": "background",
+      "then": {
+        "type": "core://Box",
+        "background": "$arg.background",
+        "content": {
+          "type": "core://Row",
+          "align": "Center",
+          "spacing_dp": {
+            "type": "core://IfArg",
+            "arg": "spacing",
+            "then": "$arg.spacing"
+          },
+          "padding_h_dp": "$arg.padding_h",
+          "padding_v_dp": "$arg.padding_v",
+          "children": [
+            {
+              "type": "core://Children"
+            },
+            {
+              "type": "core://Box",
+              "content_color": "${local://theme#muted_text}",
+              "content": {
+                "type": "core://Text",
+                "value_expr": "›",
+                "style": "Title"
+              }
+            }
+          ]
+        }
+      },
+      "else": {
+        "type": "core://Row",
+        "align": "Center",
+        "spacing_dp": {
+          "type": "core://IfArg",
+          "arg": "spacing",
+          "then": "$arg.spacing"
+        },
+        "padding_h_dp": "$arg.padding_h",
+        "padding_v_dp": "$arg.padding_v",
+        "children": [
+          {
+            "type": "core://Children"
+          },
+          {
+            "type": "core://Box",
+            "content_color": "${local://theme#muted_text}",
+            "content": {
+              "type": "core://Text",
+              "value_expr": "›",
+              "style": "Title"
+            }
+          }
+        ]
+      }
+    },
+    "examples": [
+      {
+        "args": {},
+        "children": [
+          {
+            "type": "core://Column",
+            "spacing_dp": 1,
+            "children": [
+              {
+                "type": "core://Text",
+                "value_expr": "Devices",
+                "style": "Label"
+              },
+              {
+                "type": "core://Text",
+                "value_expr": "Two signed in",
+                "style": "Secondary"
+              }
+            ]
+          },
+          {
+            "type": "core://Spacer"
+          }
+        ],
+        "note": "a settings row in a grouped card: a title over a muted line, in a Tappable that opens a screen"
+      },
+      {
+        "args": {
+          "background": "${local://theme#card}",
+          "padding_h": 14,
+          "padding_v": 14,
+          "spacing": 0
+        },
+        "children": [
+          {
+            "type": "core://Text",
+            "value_expr": "$item.title",
+            "style": "Label"
+          },
+          {
+            "type": "core://Spacer"
+          }
+        ],
+        "note": "a list item on the card colour with its title, no spacing between its pieces"
+      }
+    ]
+  }
+}
