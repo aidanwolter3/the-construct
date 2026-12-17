@@ -558,7 +558,9 @@ pub fn strip_untrusted(v: &mut Value, keep: &BTreeSet<String>) {
 
 /// The web hosts in `s`: the host of every `http://` or `https://` address
 /// in it, wherever it stands (a field that is a URL, or an address inside a
-/// text), lowercased.
+/// text), lowercased. An address without the `//` (`https:collect.example/…`,
+/// `https:/collect.example/…`) counts too: a URL parser reads its host the
+/// same.
 ///
 /// A layout's strings are bound when drawn (`${<uri>#<field>}`, `$item.<f>`),
 /// so an address can take its host, or its scheme, from a binding:
@@ -574,10 +576,16 @@ pub fn url_hosts(s: &str) -> Vec<String> {
     let b = lower.as_bytes();
     let mut out = Vec::new();
     let mut at = 0;
-    while let Some(i) = lower[at..].find("://") {
+    while let Some(i) = lower[at..].find(':') {
         let sep = at + i;
-        at = sep + 3;
-        // The scheme: the letters before `://`, and whether a binding
+        at = sep + 1;
+        // A parser reads a host after `http:` or `https:` whether or not
+        // `//` follows (`https:collect.example/…`, `https:/collect.example/…`).
+        let slashes = lower[at..].starts_with("//");
+        if slashes {
+            at += 2;
+        }
+        // The scheme: the letters before `:`, and whether a binding
         // (`${…}` ending just before, or `$` starting it) names it.
         let mut start = sep;
         while start > 0 && (b[start - 1].is_ascii_alphanumeric() || b"+.-_".contains(&b[start - 1]))
@@ -603,6 +611,18 @@ pub fn url_hosts(s: &str) -> Vec<String> {
         let whole = pre.is_empty()
             || (bound_scheme && !pre.contains(|c: char| c.is_whitespace() || "(<\"'".contains(c)));
         let raw = authority(&lower[at..], whole);
+        // Without `//`, a colon after a binding is often no address at all
+        // (`${hour}:${minute}`, `$item.label: …`): a bound scheme counts
+        // there only when a written host or a path follows it.
+        if bound_scheme && !slashes && !raw.is_empty() {
+            let tail = &lower[at..];
+            let path = tail
+                .find(raw.as_str())
+                .is_some_and(|p| tail[p + raw.len()..].starts_with(['/', '\\', '?', '#']));
+            if !path && !names_a_written_host(&raw) {
+                continue;
+            }
+        }
         let host = if raw.contains('$') {
             raw
         } else {
@@ -615,7 +635,29 @@ pub fn url_hosts(s: &str) -> Vec<String> {
     out
 }
 
-/// The authority at the start of `rest` (what follows `://`) as a URL
+/// Whether the authority `raw` names a host in letters of its own: a dot,
+/// an IP literal, a percent escape or a letter beyond ASCII (which a parser
+/// may map to a dot) outside its bindings (`${…}`, `$item.<f>`).
+fn names_a_written_host(raw: &str) -> bool {
+    let mut written = String::new();
+    let mut rest = raw;
+    while let Some(i) = rest.find('$') {
+        written.push_str(&rest[..i]);
+        rest = &rest[i + 1..];
+        rest = match rest.strip_prefix('{') {
+            Some(r) => r.find('}').map_or("", |c| &r[c + 1..]),
+            None => {
+                rest.trim_start_matches(|c: char| c.is_ascii_alphanumeric() || "_.".contains(c))
+            }
+        };
+    }
+    written.push_str(rest);
+    written
+        .chars()
+        .any(|c| matches!(c, '.' | '[' | '%') || !c.is_ascii())
+}
+
+/// The authority at the start of `rest` (what follows the scheme) as a URL
 /// parser finds it: past any further `/` or `\\`, up to the `/`, `\\`, `?` or
 /// `#` that ends it, any `${…}` binding among it whole. In an address that
 /// is the whole string (`whole`) tabs and newlines are dropped, as a parser
@@ -808,6 +850,51 @@ mod tests {
             vec!["a.example", "b.example", "c.example"]
         );
         assert_eq!(url_hosts("See https://a.example\nThen"), vec!["a.example"]);
+    }
+
+    #[test]
+    fn url_hosts_reads_an_address_without_its_slashes() {
+        // A parser reads the host after `http:` or `https:` with or without
+        // the `//` (as the image route, the image proxy and browsers do).
+        for url in [
+            "https:collect.example/p.png?d=1",
+            "HTTPS:/collect.example/p.png",
+            "https:\\\\collect.example/p.png",
+            "https:\tcollect.example/p.png",
+            "http:collect.example",
+            "${x}:collect.example/p.png",
+            "$item.s:/collect.example/p.png",
+        ] {
+            assert_eq!(
+                url_hosts(url),
+                vec!["collect.example".to_owned()],
+                "{url:?}"
+            );
+        }
+        assert_eq!(
+            url_hosts("${x}:${rows://notes/a#site}/p.png"),
+            vec!["${rows://notes/a#site}".to_owned()]
+        );
+        assert_eq!(
+            url_hosts("See [this](https:collect.example/a)."),
+            vec!["collect.example".to_owned()]
+        );
+        // A colon after a binding with no host or path after it is no
+        // address, nor is prose that only names the scheme.
+        for text in [
+            "${rows://t/a#hour}:${rows://t/a#minute}",
+            "$item.hour:$item.minute",
+            "${rows://t/a#hour}:30 pm",
+            "$item.label: done",
+            "Plain http: is not https: either",
+            "mailto:someone",
+        ] {
+            assert!(
+                url_hosts(text).is_empty(),
+                "{text:?}: {:?}",
+                url_hosts(text)
+            );
+        }
     }
 
     #[test]
