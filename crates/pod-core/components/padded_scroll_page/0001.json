@@ -1,0 +1,122 @@
+{
+  "note": "First version: a page that scrolls whole, its first rows included, in a padded column, that page layouts repeat",
+  "component": {
+    "doc": "A whole page or screen that scrolls whole: its children (a bar or heading of your own first, then the content) in a column padded padding_h across and padding_v down and spacing apart, inside a scroll that fills the space given, on background while that is set. Nothing is pinned: the first rows scroll away with the rest. Use @core/header_scroll_page to pin a header of your own above the scroll, and @core/screen_scaffold when the usual header (Back, the title, actions) fits.",
+    "params": [
+      {
+        "name": "spacing",
+        "type": "number",
+        "default": 0,
+        "doc": "Space between the children in dp."
+      },
+      {
+        "name": "padding_h",
+        "type": "number",
+        "default": 20,
+        "doc": "Side padding of the column in dp."
+      },
+      {
+        "name": "padding_v",
+        "type": "number",
+        "default": 8,
+        "doc": "Top and bottom padding of the column in dp."
+      },
+      {
+        "name": "background",
+        "type": "binding",
+        "default": "",
+        "doc": "The page's colour (a theme token such as ${local://theme#page}); left out while empty."
+      }
+    ],
+    "children": true,
+    "template": {
+      "type": "core://Box",
+      "fill": true,
+      "background": {
+        "type": "core://IfArg",
+        "arg": "background",
+        "then": "$arg.background"
+      },
+      "content": {
+        "type": "core://Scroll",
+        "content": {
+          "type": "core://Column",
+          "padding_h_dp": "$arg.padding_h",
+          "padding_v_dp": "$arg.padding_v",
+          "spacing_dp": "$arg.spacing",
+          "children": [
+            {
+              "type": "core://Children"
+            }
+          ]
+        }
+      }
+    },
+    "examples": [
+      {
+        "args": {
+          "background": "${local://theme#page}"
+        },
+        "children": [
+          {
+            "type": "core://Row",
+            "align": "Center",
+            "children": [
+              {
+                "type": "core://IconButton",
+                "icon": "arrow_back",
+                "content_description": "Back",
+                "on_click": {
+                  "intent": "action.navigation.back"
+                }
+              },
+              {
+                "type": "core://Text",
+                "style": "Title",
+                "value_expr": "Harbour walk"
+              }
+            ]
+          },
+          {
+            "type": "core://Spacer",
+            "size_dp": 6
+          },
+          {
+            "type": "core://Text",
+            "style": "Body",
+            "value_expr": "Meet at the north pier at nine; the path follows the sea wall to the lighthouse."
+          },
+          {
+            "type": "core://Spacer",
+            "size_dp": 24
+          }
+        ],
+        "note": "a detail screen whose bar scrolls away with what it shows"
+      },
+      {
+        "args": {
+          "spacing": 12,
+          "padding_h": 16
+        },
+        "children": [
+          {
+            "type": "core://Text",
+            "style": "Title",
+            "value_expr": "Reading log"
+          },
+          {
+            "type": "core://Text",
+            "style": "Body",
+            "value_expr": "The Lighthouse Keeper, chapter 4"
+          },
+          {
+            "type": "core://Text",
+            "style": "Body",
+            "value_expr": "Tides of Marrow Bay, chapter 1"
+          }
+        ],
+        "note": "a log whose heading scrolls with its entries"
+      }
+    ]
+  }
+}

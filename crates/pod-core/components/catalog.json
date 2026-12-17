@@ -143,6 +143,10 @@
     "category": "primitive",
     "use_when": "Any quiet text: a row's second line, a date (date: Short or Relative), a caption, a count of a list's rows (count). Use it instead of a Box that only sets the muted colour."
   },
+  "padded_scroll_page": {
+    "category": "scaffold",
+    "use_when": "A whole page or screen that scrolls whole, its own bar or heading included, in a padded column; nothing is pinned. @core/header_scroll_page pins your header above the scroll."
+  },
   "page_header": {
     "category": "scaffold",
     "use_when": "A pushed page's header: Back, the title, icon buttons on the right."
