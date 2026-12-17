@@ -148,3 +148,9 @@ known one's prefix, and passed. The authority now runs to the `/`, `\`, `?` or `
 the one `reqwest::Url` parses (an authority no parser reads counts as written); in an address that is the whole
 string tabs and newlines are dropped as a parser drops them, while one inside a text still ends at the
 whitespace and punctuation that end it in prose.
+
+Since then too (2026-12-17, security audit): `grant::url_hosts` looked for addresses only at `://`, but a URL
+parser reads a host after `http:` or `https:` without the `//` as well: `https:collect.example/…`,
+`https:/collect.example/…` and `https:\collect.example/…` all reach `collect.example`, from a picture's `url` or a
+row's value, and passed. Such an address now counts the same. After a binding (`${…}:collect.example/…`) a colon
+counts only when a written host or a path follows it, so a time drawn as `${hour}:${minute}` stays plain text.
