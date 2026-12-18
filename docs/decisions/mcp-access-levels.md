@@ -154,3 +154,12 @@ parser reads a host after `http:` or `https:` without the `//` as well: `https:c
 `https:/collect.example/…` and `https:\collect.example/…` all reach `collect.example`, from a picture's `url` or a
 row's value, and passed. Such an address now counts the same. After a binding (`${…}:collect.example/…`) a colon
 counts only when a written host or a path follows it, so a time drawn as `${hour}:${minute}` stays plain text.
+
+Since then too (2026-12-18, security audit): the check read each string on its own, so a picture's `url` made only
+of bindings (`${a}${b}`, or `h${a}`) named no site, nor did any of the rows it joins (`https:` and
+`//collect.example/p.png?d=`), yet drawn it is one address on a new site. An address field (`grant::address_hosts`:
+a node's or intent's `url`) built from bindings without `http:` or `https:` written at its start now counts its text
+as written as a site, as a bound host does; exactly one binding (`${…}`, `$item.<f>`) is still read where its value
+is written. A row value with a `${…}` binding in it is read the same way, since a drawing expands the bindings a
+bound value holds. Considered: refusing such addresses in the renderer (needs a client build, and installed clients
+would still draw them).

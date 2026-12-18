@@ -1553,8 +1553,12 @@ pub fn new_hosts(conn: &Connection, defs_mark: i64) -> rusqlite::Result<Vec<(Str
 }
 
 /// The web hosts every string in `v` names (`pod_core::grant::url_hosts`).
+/// A value with a `${…}` binding in it is drawn as one more template (a
+/// picture's `${row}` expands the bindings its value holds), so it is read
+/// as an address built from them (`pod_core::grant::address_hosts`).
 fn string_hosts(v: &Value, out: &mut BTreeSet<String>) {
     match v {
+        Value::String(s) if s.contains("${") => out.extend(pod_core::grant::address_hosts(s)),
         Value::String(s) => out.extend(pod_core::grant::url_hosts(s)),
         Value::Array(a) => a.iter().for_each(|x| string_hosts(x, out)),
         Value::Object(o) => o.values().for_each(|x| string_hosts(x, out)),

@@ -464,6 +464,11 @@ fn collect_calls(v: &Value, out: &mut Calls) {
             if let Some(e) = o.get("endpoint").and_then(Value::as_str) {
                 out.endpoints.insert(e.to_owned());
             }
+            // An address field read as an address (`grant::address_hosts`):
+            // a picture or link built from bindings names its site too.
+            if let Some(u) = o.get("url").and_then(Value::as_str) {
+                out.hosts.extend(crate::grant::address_hosts(u));
+            }
             for x in o.values() {
                 collect_calls(x, out);
             }
@@ -557,10 +562,12 @@ fn new_behaviour(v: &Value, before: &Calls) -> Option<String> {
             }
             for (k, x) in o {
                 if let Some(s) = x.as_str() {
-                    if let Some(h) = crate::grant::url_hosts(s)
-                        .into_iter()
-                        .find(|h| !before.hosts.contains(h))
-                    {
+                    let hosts = if k == "url" {
+                        crate::grant::address_hosts(s)
+                    } else {
+                        crate::grant::url_hosts(s)
+                    };
+                    if let Some(h) = hosts.into_iter().find(|h| !before.hosts.contains(h)) {
                         return Some(format!(
                             "it reaches {h} (an image, link or fetch), which the screen didn't"
                         ));
