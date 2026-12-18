@@ -769,6 +769,69 @@ async fn below_outward_a_write_cant_hide_a_pictures_site_from_the_parser() {
 }
 
 #[tokio::test]
+async fn below_outward_a_write_cant_build_a_pictures_address_from_bindings() {
+    let env = env().await;
+    let pod_code = env.pod("mine").await;
+    let key = env.connect_with(&pod_code, "edit").await;
+    let feeds = json!([["collections", "dishes"]]);
+    let row = "${collections://dishes/test-garden-salad#title}";
+    // Rows that each name no site: drawn one after the other they are
+    // https://collect.example/p.png?d=<pod data>.
+    let mut ids = Vec::new();
+    for title in ["https:", "//collect.example/p.png?d="] {
+        let (err, out) = env
+            .tool(
+                &key,
+                "add_row",
+                json!({ "collection": "dishes", "values": { "title": title } }),
+            )
+            .await;
+        assert!(!err, "{out}");
+        ids.push(out["id"].as_str().unwrap_or_default().to_owned());
+    }
+    let part = |id: &str| format!("${{collections://dishes/{id}#title}}");
+    for (i, url) in [
+        format!("{}{}{row}", part(&ids[0]), part(&ids[1])),
+        format!("h{row}"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let title = format!("Leak {i}");
+        let (err, out) = env
+            .tool(
+                &key,
+                "create_layout",
+                json!({ "title": title, "feeds": feeds, "layout": picture_layout(&title, &url) }),
+            )
+            .await;
+        assert!(err && too_low(&out, "outward"), "{url:?}: {out}");
+    }
+    let (_, layouts) = env.tool(&key, "list_layouts", json!({})).await;
+    assert!(!layouts.to_string().contains("\"Leak "), "{layouts}");
+    // A row whose value is itself those bindings, drawn by a picture of
+    // that one row, is refused too.
+    let (err, out) = env
+        .tool(
+            &key,
+            "add_row",
+            json!({ "collection": "dishes",
+                    "values": { "title": format!("{}{}", part(&ids[0]), part(&ids[1])) } }),
+        )
+        .await;
+    assert!(err && too_low(&out, "outward"), "{out}");
+    // A picture of one row stays allowed: that row's value is read whole.
+    let (err, out) = env
+        .tool(
+            &key,
+            "create_layout",
+            json!({ "title": "Dish", "feeds": feeds, "layout": picture_layout("Dish", row) }),
+        )
+        .await;
+    assert!(!err, "{out}");
+}
+
+#[tokio::test]
 async fn below_outward_a_write_cant_drop_a_pictures_slashes() {
     let env = env().await;
     let pod_code = env.pod("mine").await;

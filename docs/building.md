@@ -94,8 +94,8 @@ Writes are validated and appear in each name's history as written by Claude.
   action) that does an outward thing for you when you tap it: starting or scheduling agent runs, plugging jacks,
   changing a connection's access, signing in or out, commenting or posting on Pixelfed as you, or pointing Taste at
   another service. Nor can it make the pod reach a site it doesn't use yet: a picture, link or address on a new
-  site, in a layout, a component, a row or a collection's definition (a picture is fetched when you open the
-  screen, so its address could carry your data there). A site one of your screens, or a row you or a filler wrote,
+  site, in a layout, a component, a row or a collection's definition, also one put together from several rows'
+  values (a picture is fetched when you open the screen, so its address could carry your data there). A site one of your screens, or a row you or a filler wrote,
   already names is fine. Such a write answers `access_too_low` and nothing changes;
   screens that already have such a button or picture keep working and can still be edited.
 - **Apps that ask for a client ID and secret** (e.g. Gemini): set `CONSTRUCT_OAUTH_CLIENT_ID`,
