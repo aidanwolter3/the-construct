@@ -1,0 +1,90 @@
+{
+  "note": "Padding: padding_h and padding_v (4 and 8 by default, left out while 0), so a tighter link at a card's end or a roomier one in a header is a text link too",
+  "component": {
+    "doc": "A quiet text link: accent Label text, padded padding_h across (4 dp by default) and padding_v down (8 dp) so it is easy to tap, that runs on_click; a padding of 0 is left out. For a header's action in words rather than an icon, a small action beside a list (Clear, See all), or a tighter Open › at the end of a card (padding_h 0, padding_v 4). For a filled button use core://Button.",
+    "params": [
+      {
+        "name": "label",
+        "type": "text",
+        "doc": "The link's text (bindings allowed).",
+        "required": true
+      },
+      {
+        "name": "description",
+        "type": "text",
+        "doc": "What it does, for screen readers (often the label itself).",
+        "required": true
+      },
+      {
+        "name": "on_click",
+        "type": "json",
+        "doc": "The intent it runs (action.navigation.open, action.sequence, ...).",
+        "required": true
+      },
+      {
+        "name": "padding_h",
+        "type": "number",
+        "default": 4,
+        "doc": "Padding across the text in dp; left out while 0."
+      },
+      {
+        "name": "padding_v",
+        "type": "number",
+        "default": 8,
+        "doc": "Padding above and below the text in dp; left out while 0."
+      }
+    ],
+    "template": {
+      "type": "core://Tappable",
+      "content_description": "$arg.description",
+      "on_click": "$arg.on_click",
+      "content": {
+        "type": "core://Box",
+        "content_color": "${local://theme#accent}",
+        "padding_h_dp": {
+          "type": "core://IfArg",
+          "arg": "padding_h",
+          "then": "$arg.padding_h"
+        },
+        "padding_v_dp": {
+          "type": "core://IfArg",
+          "arg": "padding_v",
+          "then": "$arg.padding_v"
+        },
+        "content": {
+          "type": "core://Text",
+          "value_expr": "$arg.label",
+          "style": "Label"
+        }
+      }
+    },
+    "examples": [
+      {
+        "args": {
+          "label": "See all",
+          "description": "See all events",
+          "on_click": {
+            "intent": "action.navigation.open",
+            "target_uri": "collections://events",
+            "presentation": "Push"
+          }
+        },
+        "note": "a small action beside a section's heading"
+      },
+      {
+        "args": {
+          "label": "Open ›",
+          "description": "Open the harbour walk",
+          "padding_h": 0,
+          "padding_v": 4,
+          "on_click": {
+            "intent": "action.navigation.open",
+            "target_uri": "collections://walks/w1",
+            "presentation": "Push"
+          }
+        },
+        "note": "a tighter link at the end of a card's row, flush with the text beside it"
+      }
+    ]
+  }
+}
