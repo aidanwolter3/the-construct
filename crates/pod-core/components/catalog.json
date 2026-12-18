@@ -193,7 +193,7 @@
   },
   "text_link": {
     "category": "primitive",
-    "use_when": "A quiet action in words: Clear beside a list, Edit in a header."
+    "use_when": "A quiet action in words: Clear beside a list, Edit in a header, Open › at the end of a card."
   },
   "tinted_icon": {
     "category": "primitive",
