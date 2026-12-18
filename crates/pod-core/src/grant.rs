@@ -985,7 +985,7 @@ mod tests {
         for url in [
             a.to_owned(),
             " $item.photo ".to_owned(),
-            "${collections://dishes/$item.id#photo}".to_owned(),
+            "${rows://notes/$item.id#photo}".to_owned(),
             "/media/p.png".to_owned(),
         ] {
             assert!(address_hosts(&url).is_empty(), "{url}");
