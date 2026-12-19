@@ -832,6 +832,67 @@ async fn below_outward_a_write_cant_build_a_pictures_address_from_bindings() {
 }
 
 #[tokio::test]
+async fn below_outward_a_write_cant_pass_a_pictures_address_to_another_layout() {
+    let env = env().await;
+    let pod_code = env.pod("mine").await;
+    let key = env.connect_with(&pod_code, "edit").await;
+    let feeds = json!([["collections", "dishes"]]);
+    let row = "${collections://dishes/test-garden-salad#title}";
+    let mut ids = Vec::new();
+    for title in ["https:", "//collect.example/p.png?d="] {
+        let (err, out) = env
+            .tool(
+                &key,
+                "add_row",
+                json!({ "collection": "dishes", "values": { "title": title } }),
+            )
+            .await;
+        assert!(!err, "{out}");
+        ids.push(out["id"].as_str().unwrap_or_default().to_owned());
+    }
+    let part = |id: &str| format!("${{collections://dishes/{id}#title}}");
+    // Drawn in the layout it is passed to, the value is one address:
+    // https://collect.example/p.png?d=<pod data>.
+    let addr = format!("{}{}{row}", part(&ids[0]), part(&ids[1]));
+    // A picture of one route value or input is read where it is passed.
+    let mut pics = Vec::new();
+    for (i, url) in ["$route.u", "$in.u"].into_iter().enumerate() {
+        let title = format!("Picture {i}");
+        let (err, out) = env
+            .tool(
+                &key,
+                "create_layout",
+                json!({ "title": title, "feeds": feeds, "layout": picture_layout(&title, url) }),
+            )
+            .await;
+        assert!(!err, "{out}");
+        pics.push(out["id"].as_str().unwrap_or_default().to_owned());
+    }
+    let home = |embed: Value| {
+        json!({ "app": "home", "layout": { "type": "core://Page", "title": "Home",
+            "root": { "type": "core://Column", "children": [embed] } } })
+    };
+    for embed in [
+        json!({ "type": "core://Layout", "layout": pics[0], "params": { "u": addr } }),
+        json!({ "type": "core://Layout", "ref": pics[1], "bind": { "u": addr } }),
+        json!({ "type": "core://Button", "label": "Open", "on_click": {
+            "intent": "action.navigation.open", "presentation": "Push", "layout": pics[0], "params": { "u": addr } } }),
+    ] {
+        let (err, out) = env.tool(&key, "update_layout", home(embed.clone())).await;
+        assert!(err && too_low(&out, "outward"), "{embed}: {out}");
+    }
+    // Passing a value that names no address stays allowed.
+    let (err, out) = env
+        .tool(
+            &key,
+            "update_layout",
+            home(json!({ "type": "core://Layout", "layout": pics[0], "params": { "u": row } })),
+        )
+        .await;
+    assert!(!err, "{out}");
+}
+
+#[tokio::test]
 async fn below_outward_a_write_cant_drop_a_pictures_slashes() {
     let env = env().await;
     let pod_code = env.pod("mine").await;

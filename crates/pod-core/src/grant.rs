@@ -644,14 +644,16 @@ pub fn url_hosts(s: &str) -> Vec<String> {
 /// string nor each row alone shows the site. Exactly one binding (`${…}`,
 /// `$item.<f>`) is read whole where its value is written (the row check reads
 /// each row value with [`address_hosts`] too, for a value that is itself
-/// bindings); an address with a written `http:` or `https:` at its start is
+/// bindings; a `$route.<f>` or `$in.<f>` is the value a use site's `params`
+/// or `bind` passes, which the screen check reads with [`address_hosts`]
+/// there); an address with a written `http:` or `https:` at its start is
 /// read by [`url_hosts`], its bound host counted as written.
 pub fn address_hosts(s: &str) -> Vec<String> {
     let mut out = url_hosts(s);
     let t = s.trim_matches(|c: char| c <= ' ');
     let lower = t.to_ascii_lowercase();
     let bound = lower.contains("${")
-        || ["$item.", "$form.", "$route.", "entity."]
+        || ["$item.", "$form.", "$route.", "$in.", "entity."]
             .iter()
             .any(|p| lower.contains(p));
     if !bound || lower.starts_with("http:") || lower.starts_with("https:") || one_binding(t) {
@@ -664,16 +666,19 @@ pub fn address_hosts(s: &str) -> Vec<String> {
 }
 
 /// Whether `s` is exactly one binding: `${…}` (one, ending the string), or
-/// `$item.<f>`, `$form.<f>`, `$route.<f>`, `entity.<f>` (a name alone).
+/// `$item.<f>`, `$form.<f>`, `$route.<f>`, `$in.<f>`, `entity.<f>` (a name
+/// alone).
 fn one_binding(s: &str) -> bool {
     if let Some(inner) = s.strip_prefix("${").and_then(|r| r.strip_suffix('}')) {
         return !inner.contains('}') && !inner.contains("${");
     }
-    ["$item.", "$form.", "$route.", "entity."].iter().any(|p| {
-        s.strip_prefix(p).is_some_and(|name| {
-            !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    ["$item.", "$form.", "$route.", "$in.", "entity."]
+        .iter()
+        .any(|p| {
+            s.strip_prefix(p).is_some_and(|name| {
+                !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            })
         })
-    })
 }
 
 /// Whether the authority `raw` names a host in letters of its own: a dot,
@@ -977,6 +982,7 @@ mod tests {
             format!("{a}//collect.example/p.png"),
             format!("{a}/{b}"),
             "$item.a$item.b".to_owned(),
+            "h$in.u".to_owned(),
         ] {
             assert_eq!(address_hosts(&url), vec![url.to_ascii_lowercase()], "{url}");
         }
@@ -985,6 +991,8 @@ mod tests {
         for url in [
             a.to_owned(),
             " $item.photo ".to_owned(),
+            "$in.photo".to_owned(),
+            "$route.photo".to_owned(),
             "${rows://notes/$item.id#photo}".to_owned(),
             "/media/p.png".to_owned(),
         ] {
