@@ -458,6 +458,10 @@ struct Calls {
     allowed: BTreeSet<String>,
 }
 
+/// The keys of a node or intent whose values are passed to another layout
+/// as its route (`params`) or inputs (`bind`).
+const PASSED: &[&str] = &["params", "bind"];
+
 fn collect_calls(v: &Value, out: &mut Calls) {
     match v {
         Value::Object(o) => {
@@ -469,6 +473,14 @@ fn collect_calls(v: &Value, out: &mut Calls) {
             if let Some(u) = o.get("url").and_then(Value::as_str) {
                 out.hosts.extend(crate::grant::address_hosts(u));
             }
+            // What a use site passes to another layout (`params`, drawn
+            // there as `$route.<name>`; `bind`, as `$in.<name>`) may be
+            // that layout's picture address.
+            for p in PASSED {
+                if let Some(Value::Object(m)) = o.get(*p) {
+                    out.hosts.extend(passed_hosts(m));
+                }
+            }
             for x in o.values() {
                 collect_calls(x, out);
             }
@@ -479,6 +491,16 @@ fn collect_calls(v: &Value, out: &mut Calls) {
         Value::String(s) => out.hosts.extend(crate::grant::url_hosts(s)),
         _ => {}
     }
+}
+
+/// The web hosts the values a use site passes to another layout name
+/// (`params` or `bind`), each read as an address (`grant::address_hosts`):
+/// the layout they are passed to may draw one as a picture's `url`.
+pub fn passed_hosts(m: &serde_json::Map<String, Value>) -> BTreeSet<String> {
+    m.values()
+        .filter_map(Value::as_str)
+        .flat_map(crate::grant::address_hosts)
+        .collect()
 }
 
 /// The web hosts `v` names: every address in any of its strings (an
@@ -559,6 +581,17 @@ fn new_behaviour(v: &Value, before: &Calls) -> Option<String> {
                 && i.contains("delete")
             {
                 return Some(format!("it adds a delete ({i})"));
+            }
+            for p in PASSED {
+                if let Some(Value::Object(m)) = o.get(*p)
+                    && let Some(h) = passed_hosts(m)
+                        .into_iter()
+                        .find(|h| !before.hosts.contains(h))
+                {
+                    return Some(format!(
+                        "it reaches {h} (an image, link or fetch), which the screen didn't"
+                    ));
+                }
             }
             for (k, x) in o {
                 if let Some(s) = x.as_str() {
@@ -742,7 +775,12 @@ fn replaced(
             "{at} changed outside the failing step's node{}",
             failing.map(|f| format!(" ({f})")).unwrap_or_default()
         ));
-    } else if let Some(why) = new_behaviour(after, calls) {
+    } else if let Some(why) = if PASSED.contains(&key) {
+        // Read as passed to another layout, under its key.
+        new_behaviour(&json!({ key: after }), calls)
+    } else {
+        new_behaviour(after, calls)
+    } {
         out.violations.push(format!("{at}: {why}"));
     }
 }

@@ -163,3 +163,11 @@ as written as a site, as a bound host does; exactly one binding (`${…}`, `$ite
 is written. A row value with a `${…}` binding in it is read the same way, since a drawing expands the bindings a
 bound value holds. Considered: refusing such addresses in the renderer (needs a client build, and installed clients
 would still draw them).
+
+Since then too (2026-12-19, security audit): a `url` of exactly one route value or input (`$route.<f>`, `$in.<f>`)
+is read where its value is written, but that is the use site that opens or embeds the layout (`params` on a
+`core://Layout` or `action.navigation.open`, `bind` on a reference), and those values were read as text, so
+`params: {u: "${a}${b}${c}"}` passed an address built from rows to a picture of `$route.u` past the check. Each
+string a use site passes in `params` or `bind` is now read as an address too (`edit_groups::passed_hosts`), and the
+pod's other screens count as known only as written: drawn with the inputs the write just bound, a target shows the
+very address the write passed it.

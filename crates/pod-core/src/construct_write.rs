@@ -943,9 +943,17 @@ fn new_hosts(
     objects: &ConnObjects<'_>,
     first: &BTreeMap<&str, i64>,
 ) -> rusqlite::Result<Vec<(String, String)>> {
+    // A use site's `bind` is taken out of the node into its edge; what it
+    // passes is read as an address there too (`$in.<name>` may be a picture).
     let hosts_of = |id: &str| {
         construct_elements::materialize(objects, id)
-            .map(|m| super::edit_groups::hosts_in(&m.node))
+            .map(|m| {
+                let mut hosts = super::edit_groups::hosts_in(&m.node);
+                for e in &m.edges {
+                    hosts.extend(super::edit_groups::passed_hosts(&e.bind));
+                }
+                hosts
+            })
             .unwrap_or_default()
     };
     let mut now = Vec::new();
@@ -980,11 +988,15 @@ fn new_hosts(
     if unknown(&known).is_empty() {
         return Ok(Vec::new());
     }
-    // The pod's other screens as clients draw them (a layout the write
-    // re-sealed over a changed component is one it moved).
+    // The pod's other screens (a layout the write re-sealed over a changed
+    // component is one it moved), each as written: drawn with the inputs a
+    // moved name binds, a screen shows what this write passed it, which
+    // the moved name's own edges were read for above.
     for l in live_layouts(conn)? {
-        if !first.contains_key(l.name.as_str()) {
-            known.extend(super::edit_groups::hosts_in(&l.node));
+        if !first.contains_key(l.name.as_str())
+            && let Some(id) = cstore::name(conn, &l.name)?
+        {
+            known.extend(hosts_of(&id));
         }
     }
     Ok(unknown(&known))
