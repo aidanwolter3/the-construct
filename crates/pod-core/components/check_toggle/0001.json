@@ -1,0 +1,77 @@
+{
+ "note": "A ring that ticks a yes/no field at a tap, for rows wired by hand",
+ "component": {
+  "doc": "The ring or filled tick at the start of a row, tapped on its own: core:check_circle in a core://Tappable that sets a yes/no field of $item at once and tells the endpoint ({id, <field>}). Unticked (done false) a tap sets the field to true; ticked, to false. Give it done from the row's own branch (a core://Conditional on the field), so the ticked and unticked rows can differ around it. A to-do, a workout, a reminder, a day's skipped dinner. For a whole row that ticks at a tap use core:checkable_row.",
+  "params": [
+   {
+    "name": "done",
+    "type": "bool",
+    "default": false,
+    "doc": "Draw the filled tick, and untick at a tap (true), instead of the empty ring that ticks."
+   },
+   {
+    "name": "endpoint",
+    "type": "text",
+    "required": true,
+    "doc": "The update endpoint, e.g. /v1/collections/todos/update."
+   },
+   {
+    "name": "field",
+    "type": "text",
+    "default": "done",
+    "doc": "The yes/no field of the item it sets."
+   },
+   {
+    "name": "description",
+    "type": "text",
+    "required": true,
+    "doc": "What a screen reader says the tap does, e.g. Mark $item.title done."
+   }
+  ],
+  "template": {
+   "type": "core://Tappable",
+   "content_description": "$arg.description",
+   "on_click": {
+    "intent": "action.mutation.optimistic",
+    "entity_uri": "$item.uri",
+    "field": "$arg.field",
+    "value_expr": {
+     "type": "core://IfArg",
+     "arg": "done",
+     "then": "false",
+     "else": "true"
+    },
+    "endpoint": "$arg.endpoint",
+    "payload": {
+     "id": "$item.id",
+     "$arg.field": "$value"
+    }
+   },
+   "content": {
+    "type": "core://Use",
+    "component": "core:check_circle",
+    "args": {
+     "done": "$arg.done"
+    }
+   }
+  },
+  "examples": [
+   {
+    "args": {
+     "endpoint": "/v1/collections/todos/update",
+     "description": "Mark $item.title done"
+    },
+    "note": "A to-do's ring: a tap ticks it."
+   },
+   {
+    "args": {
+     "done": true,
+     "endpoint": "/v1/collections/days/update",
+     "field": "skipped",
+     "description": "Skipped (tap to undo)"
+    },
+    "note": "A day marked skipped: the filled tick, and a tap clears the field again."
+   }
+  ]
+ }
+}

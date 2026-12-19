@@ -185,15 +185,26 @@ async fn find_elements_answers_what_exists_by_what_it_is_for() {
     assert!(names(&home).contains(&"home"), "{home}");
 
     // Every core component and layout says where it belongs and when to
-    // use it: the catalog files keep up with what ships. Listed a role at a
-    // time, as each fits under the tool's limit.
+    // use it: the catalog files keep up with what ships. Listed a role and
+    // a category at a time, as each fits under the tool's limit.
     let mut count = 0;
-    for role in ["component", "layout"] {
+    let categories = [
+        "primitive",
+        "row",
+        "container",
+        "scaffold",
+        "pattern",
+        "layout",
+    ];
+    for (role, category) in ["component", "layout"]
+        .into_iter()
+        .flat_map(|role| categories.map(|category| (role, category)))
+    {
         let (_, all) = env
             .tool(
                 &access,
                 "find_elements",
-                json!({"scope": "core", "role": role, "limit": 60}),
+                json!({"scope": "core", "role": role, "category": category, "limit": 60}),
             )
             .await;
         let listed = all["elements"].as_array().unwrap();
