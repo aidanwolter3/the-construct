@@ -25,7 +25,7 @@
   },
   "check_toggle": {
     "category": "primitive",
-    "use_when": "A ring or filled tick tapped on its own to tick or untick a yes/no field of its item, at the start of a row you draw yourself. For a whole row that ticks use @core/checkable_row."
+    "use_when": "The ring or filled circle at the start of a row you draw yourself, tapped on its own to set or clear a yes/no field of its item. For a whole row use @core/checkable_row."
   },
   "checkable_row": {
     "category": "row",
