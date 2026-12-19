@@ -23,6 +23,10 @@
     "category": "primitive",
     "use_when": "The ring or ticked circle at the start of a row that says whether it is done, in a Tappable you wire yourself. For a whole row that ticks a field use @core/checkable_row."
   },
+  "check_toggle": {
+    "category": "primitive",
+    "use_when": "A ring or filled tick tapped on its own to tick or untick a yes/no field of its item, at the start of a row you draw yourself. For a whole row that ticks use @core/checkable_row."
+  },
   "checkable_row": {
     "category": "row",
     "use_when": "A row that ticks a yes/no field of its item at a tap: a to-do, a grocery item, a lesson done."
