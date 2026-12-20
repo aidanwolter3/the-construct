@@ -155,6 +155,10 @@
     "category": "scaffold",
     "use_when": "A pushed page's header: Back, the title, icon buttons on the right."
   },
+  "picture": {
+    "category": "primitive",
+    "use_when": "A photo that may be missing (a piece's picture, an idea's photo): drawn only while its address is set."
+  },
   "pill": {
     "category": "primitive",
     "use_when": "A small tag with text: a status, a date, a count, a category."

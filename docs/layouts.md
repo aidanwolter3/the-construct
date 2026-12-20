@@ -432,6 +432,7 @@ The server components:
 | `@core/warning_chip` | `text` | A warning chip. |
 | `@core/button` | `label`, `on_click`, `style`, `size` | A `core://Button` with its `style` and `size` (`on_click` a `json` argument: any intent). |
 | `@core/link_button` | `label`, `url`, `style`, `size` | A button opening a link, shown while the link is set, in any button style and size. |
+| `@core/picture` | `url`, `aspect_ratio` (1), `description`, `shape` (`Rounded`) | A picture that may be missing: a full-width `core://Image` of `url` at `aspect_ratio`, shown only while `url` is set (a piece's photo, an idea's picture); `description` is left out while empty. |
 | `@core/labeled_text` | `label`, `text`, `padding_h` | A small label above a text (an item's About or Description on its screen), shown while the text is set. |
 | `@core/author_header` | `avatar`, `name`, `handle`, `size`, paddings | A round avatar beside the name and handle. |
 | `@core/toggle_action` | `field`, `icon`, `active_icon`, `label`, `active_label`, `endpoint`, `payload_field`, `tint`, `count_field`, `tag` | An icon button that flips a boolean field at once and tells an endpoint, optionally moving a count with it. |

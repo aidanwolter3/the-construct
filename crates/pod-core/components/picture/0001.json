@@ -1,0 +1,72 @@
+{
+  "note": "A picture shown only while its address is set",
+  "component": {
+    "doc": "A picture that may be missing, shown only while its address is set: a core://Image of url at aspect_ratio (full width), in shape, inside a core://Conditional on the same url, so a row or screen without a picture draws nothing in its place. A piece of clothing, an idea's photo, a recipe's dish, a product. description is what a screen reader says (often the item's title), left out while empty.",
+    "params": [
+      {
+        "name": "url",
+        "type": "binding",
+        "doc": "The picture's address (a binding such as $item.image_url); nothing is drawn while it is empty.",
+        "required": true
+      },
+      {
+        "name": "aspect_ratio",
+        "type": "number",
+        "doc": "Width over height: 1 for a square, 1.3 for a landscape photo, 0.8 for a portrait one.",
+        "default": 1
+      },
+      {
+        "name": "description",
+        "type": "text",
+        "doc": "What a screen reader says (bindings allowed, such as $item.title); left out while empty.",
+        "default": ""
+      },
+      {
+        "name": "shape",
+        "type": "text",
+        "doc": "A core://Image shape: Rounded, Square or Circle.",
+        "default": "Rounded"
+      }
+    ],
+    "template": {
+      "type": "core://Conditional",
+      "value": "$arg.url",
+      "content": {
+        "type": "core://Image",
+        "url": "$arg.url",
+        "shape": "$arg.shape",
+        "aspect_ratio": "$arg.aspect_ratio",
+        "content_description": {
+          "type": "core://IfArg",
+          "arg": "description",
+          "then": "$arg.description"
+        }
+      }
+    },
+    "examples": [
+      {
+        "args": {
+          "url": "$item.image_url",
+          "description": "$item.title"
+        },
+        "note": "a piece of clothing's photo at the top of its screen, when it has one"
+      },
+      {
+        "args": {
+          "url": "$item.photo",
+          "aspect_ratio": 1.3,
+          "description": "$item.name"
+        },
+        "note": "an idea's landscape photo at the top of its card in a list"
+      },
+      {
+        "args": {
+          "url": "$item.dish_photo",
+          "aspect_ratio": 0.8,
+          "shape": "Square"
+        },
+        "note": "a recipe's portrait photo with square corners, no description"
+      }
+    ]
+  }
+}
