@@ -1119,7 +1119,10 @@ impl Run<'_> {
         ) {
             return Ok(Err(format!("'{}': {e}", def.name)));
         }
-        let jobs = compute::after_write(self.tx, def, None, &mut row, &write, self.now, self.caps)?;
+        let writer = self.writer.or(copied.values().next().map(String::as_str));
+        let jobs = compute::after_write(
+            self.tx, def, None, &mut row, &write, writer, self.now, self.caps,
+        )?;
         if let Err(e) = crate::refs::check_unique(self.tx, def, &row)? {
             return Ok(Err(e));
         }
@@ -1162,12 +1165,14 @@ impl Run<'_> {
         ) {
             return Ok(Err(format!("'{}': {e}", def.name)));
         }
+        let writer = self.writer.or(copied.values().next().map(String::as_str));
         let jobs = compute::after_write(
             self.tx,
             def,
             Some(&before.values),
             row,
             &write,
+            writer,
             self.now,
             self.caps,
         )?;

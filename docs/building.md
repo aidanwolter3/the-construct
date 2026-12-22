@@ -570,6 +570,8 @@ so change a site with `set_filler` and its id rather than removing and adding it
   of the row (a person's, a per-row fill's) and once a day for every live row, so a price that holds still still
   has a point each day. Rollups over them (`min`, `max`, `count`) give a lowest and a highest, and a
   `core://Bars` over them a chart.
+  A copy counts as written by whoever wrote the value, else as from other rows
+  (`derived`), never as yours (decision [`mcp-access-levels`](decisions/mcp-access-levels.md)).
 - **The web module:** every request goes through the pod's host policy (`web-extract`'s `hosts`: 1 s spacing, a
   daily cap per site, and a shared backoff after a site blocks the pod as an automated visitor). Model work runs
   through the agent module (`crates/agent`): the `model` jack, daily budgets per feature, retries.

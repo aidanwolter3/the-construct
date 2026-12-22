@@ -741,13 +741,17 @@ pub(crate) fn recompute(
 /// computed field is computed again when a create leaves it empty, when the
 /// write clears it, or when a source field changed and the write doesn't
 /// set it. A field set by hand teaches its learning lookup (a rule), else
-/// its model's cache. Answers the jobs for [`spawn`].
+/// its model's cache. `writer` is who the write counts as
+/// ([`db::note_writes`]): the rule it teaches is theirs too. Answers the
+/// jobs for [`spawn`].
+#[allow(clippy::too_many_arguments)]
 pub fn after_write(
     conn: &Connection,
     def: &Definition,
     before: Option<&Map<String, Value>>,
     row: &mut Row,
     write: &Map<String, Value>,
+    writer: Option<&str>,
     now: i64,
     caps: Caps,
 ) -> rusqlite::Result<Vec<Job>> {
@@ -767,7 +771,7 @@ pub fn after_write(
             // A value set by hand: kept, and the answer for these inputs
             // from now on.
             if let Some(v) = row.values.get(&field.id) {
-                teach(conn, def, field, &row.values, v, now, caps)?;
+                teach(conn, def, field, before, row, v, writer, now, caps)?;
             }
             continue;
         }
@@ -785,20 +789,41 @@ pub fn after_write(
     Ok(jobs)
 }
 
-/// A person set `field` to `v` for the row `values`: a learning lookup gets
-/// (or changes) the rule for its input; else a model remembers the answer.
+/// `writer` set `field` to `v` in `row` (its values `before` the write): a
+/// learning lookup gets (or changes) the rule for its input; else a model
+/// remembers the answer.
+#[allow(clippy::too_many_arguments)]
 fn teach(
     conn: &Connection,
     def: &Definition,
     field: &Field,
-    values: &Map<String, Value>,
+    before: Option<&Map<String, Value>>,
+    row: &Row,
     v: &Value,
+    writer: Option<&str>,
     now: i64,
     caps: Caps,
 ) -> rusqlite::Result<()> {
+    let values = &row.values;
     if let Some(c @ Compute::Lookup { from, .. }) = field.learning_lookup() {
         if let Some(input) = lookup::text_of(&value_of(def, from, values)) {
-            lookup::learn(conn, c, &input, v, true, now, caps)?;
+            // The input is this write's, or whoever wrote it before (the
+            // write's own records come after this).
+            let mut writers = db::row_writers(conn, &def.name, &row.id)?;
+            for id in values.keys() {
+                if before.and_then(|b| b.get(id)) != values.get(id) {
+                    match writer {
+                        Some(w) => writers.insert(id.clone(), w.to_owned()),
+                        None => writers.remove(id),
+                    };
+                }
+            }
+            let key = db::writer_of(def, &writers, from);
+            let learned = lookup::Learned {
+                key: key.as_deref(),
+                value: writer,
+            };
+            lookup::learn(conn, c, &input, v, learned, true, now, caps)?;
         }
         return Ok(());
     }
@@ -818,11 +843,13 @@ fn teach(
 /// a rule or the cache answers now, and keeps its value when only the model
 /// could answer. A learning lookup first learns the field's cached model
 /// answers as rules.
+#[allow(clippy::too_many_arguments)]
 pub fn backfill(
     tx: &Connection,
     def: &Definition,
     field_id: &str,
     all: bool,
+    writer: Option<&str>,
     limit: usize,
     now: i64,
     caps: Caps,
@@ -854,6 +881,9 @@ pub fn backfill(
         }
         if r.values.get(&field.id) != old.as_ref() {
             db::save_row_values(tx, &def.name, &r)?;
+            if let Some(w) = writer {
+                db::note_field_writer(tx, &def.name, &r.id, &field.id, w, now)?;
+            }
         }
     }
     Ok(jobs)
@@ -861,7 +891,9 @@ pub fn backfill(
 
 /// Learn `field`'s cached model answers (one source, the lookup's) as
 /// rules of lookup `c`: what was learned before the lookup becomes visible
-/// and editable. People's answers replace rules; models' don't.
+/// and editable. People's answers replace rules; models' don't. The cache
+/// doesn't say whose the inputs were, nor whether Claude gave an answer, so
+/// the rules count as made from other rows ([`db::WRITER_DERIVED`]).
 fn learn_cache(
     tx: &Connection,
     def: &Definition,
@@ -878,7 +910,16 @@ fn learn_cache(
     }
     for (key, value, source) in db::computed_answers(tx, &def.name, &field.id)? {
         if let Some(v) = model::coerce(field, &value, caps.text_chars).ok().flatten() {
-            lookup::learn(tx, c, &key, &v, source == db::SOURCE_EDIT, now, caps)?;
+            let edit = source == db::SOURCE_EDIT;
+            let learned = lookup::Learned {
+                key: Some(db::WRITER_DERIVED),
+                value: Some(if edit {
+                    db::WRITER_DERIVED
+                } else {
+                    db::WRITER_MODEL
+                }),
+            };
+            lookup::learn(tx, c, &key, &v, learned, edit, now, caps)?;
         }
     }
     Ok(())
@@ -1100,7 +1141,23 @@ fn store_answer(
         // Learned as a rule; a rule may answer already (a person's, which
         // wins).
         (Some(c), Some(input)) => {
-            if lookup::learn(tx, c, input, &value, false, now, caps)? {
+            // The rule's key is the text of the rows that asked: theirs
+            // whoever wrote it.
+            let mut key = None;
+            if let Compute::Lookup { from, .. } = c {
+                for id in &p.row_ids {
+                    let writers = db::row_writers(tx, name, id)?;
+                    key = db::writer_of(&def, &writers, from);
+                    if key.is_some() {
+                        break;
+                    }
+                }
+            }
+            let learned = lookup::Learned {
+                key: key.as_deref(),
+                value: Some(db::WRITER_MODEL),
+            };
+            if lookup::learn(tx, c, input, &value, learned, false, now, caps)? {
                 n += 1;
             }
             Rules::load(tx, c)?
