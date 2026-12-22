@@ -1739,6 +1739,9 @@ async fn commit(
     let coll = name.to_owned();
     let others = new_defs.clone();
     let created = planned.created.clone();
+    // What Claude's definition computes below outward access is Claude's
+    // (decision `mcp-access-levels`).
+    let writer = db::current_writer();
     let (version, conversions, versions, moved, jobs) = refusable(pod, move |tx| {
         let current = db::latest_def(tx, &coll)?.map(|(v, _)| v);
         if current != Some(base) {
@@ -1776,10 +1779,10 @@ async fn commit(
             db::clear_field_failures(tx, &coll, id)?;
         }
         for id in &to_compute {
-            jobs.extend(crate::compute::backfill(tx, &def, id, false, caps.rows, now, caps)?);
+            jobs.extend(crate::compute::backfill(tx, &def, id, false, writer, caps.rows, now, caps)?);
         }
         for id in &to_recompute {
-            jobs.extend(crate::compute::backfill(tx, &def, id, true, caps.rows, now, caps)?);
+            jobs.extend(crate::compute::backfill(tx, &def, id, true, writer, caps.rows, now, caps)?);
         }
         let (versions, moved) = match construct_commit(tx, &pod2, &edits, below, &others, &before)? {
             Ok(vm) => vm,
@@ -2463,6 +2466,7 @@ fn write_all(
                 before.as_ref().map(|b| &b.values),
                 after,
                 write,
+                writer,
                 now,
                 caps,
             )?);

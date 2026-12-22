@@ -132,7 +132,7 @@ async fn price_check(pod: &Pod, pick: &str, price: i64) {
             r.values.insert(f.clone(), json!(price));
             let mut write = Map::new();
             write.insert(f, json!(price));
-            compute::after_write(tx, &def, Some(&before), &mut r, &write, now, caps)?;
+            compute::after_write(tx, &def, Some(&before), &mut r, &write, None, now, caps)?;
             db::save_row(tx, "shop_picks", &r)?;
             let today = fill::today_on(tx, now)?;
             snapshots::take(tx, &def, &r, &today, now, caps)?;

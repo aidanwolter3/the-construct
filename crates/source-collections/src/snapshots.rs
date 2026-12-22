@@ -156,6 +156,13 @@ pub fn take(
         if write.values().all(|v| empty(Some(v))) {
             continue;
         }
+        // Who each copied value counts as: whoever wrote it here, else a
+        // value from other rows, as a lookup's copy does.
+        let writers = db::row_writers(tx, &def.name, &row.id)?;
+        let from = |here: &str| {
+            db::writer_of(def, &writers, here).unwrap_or_else(|| db::WRITER_DERIVED.to_owned())
+        };
+        let derived = Some(db::WRITER_DERIVED);
         let (link_id, day_id) = (link.id.clone(), day.id.clone());
         let existing = db::all_rows(tx, &into.name, false)?.into_iter().find(|r| {
             r.values.get(&link_id).and_then(Value::as_str) == Some(row.id.as_str())
@@ -170,10 +177,20 @@ pub fn take(
                 {
                     continue;
                 }
-                let j = compute::after_write(tx, &into, Some(&before), &mut r, &write, now, caps)?;
+                let j = compute::after_write(
+                    tx,
+                    &into,
+                    Some(&before),
+                    &mut r,
+                    &write,
+                    derived,
+                    now,
+                    caps,
+                )?;
                 jobs.push((into.name.clone(), j));
                 r.updated_at = now;
                 db::save_row(tx, &into.name, &r)?;
+                note_copied(tx, &into, s, Some(&before), &r, &from, now)?;
             }
             None => {
                 write.insert(s.link.clone(), json!(row.id));
@@ -192,13 +209,40 @@ pub fn take(
                 {
                     continue;
                 }
-                let j = compute::after_write(tx, &into, None, &mut r, &write, now, caps)?;
+                let j = compute::after_write(tx, &into, None, &mut r, &write, derived, now, caps)?;
                 jobs.push((into.name.clone(), j));
                 db::insert_row(tx, &into.name, &r)?;
+                note_copied(tx, &into, s, None, &r, &from, now)?;
             }
         }
     }
     Ok(jobs)
+}
+
+/// Record who wrote what a snapshot changed in `row` of `into` (its values
+/// `before`; `None`: a new row): each copied field `from` its writer here,
+/// anything else (the link, the day, computed fields) other rows' (decision
+/// `mcp-access-levels`), so a copy never turns a page's or Claude's text
+/// into the owner's.
+fn note_copied(
+    tx: &Connection,
+    into: &Definition,
+    s: &Snapshot,
+    before: Option<&Map<String, Value>>,
+    row: &Row,
+    from: &dyn Fn(&str) -> String,
+    now: i64,
+) -> rusqlite::Result<()> {
+    db::note_writes(tx, &into.name, before, row, Some(db::WRITER_DERIVED), now)?;
+    for (there, here) in &s.fields {
+        let Some(f) = into.field(there).filter(|f| f.live() && !f.computed()) else {
+            continue;
+        };
+        if before.and_then(|b| b.get(&f.id)) != row.values.get(&f.id) {
+            db::note_field_writer(tx, &into.name, &row.id, &f.id, &from(here), now)?;
+        }
+    }
+    Ok(())
 }
 
 /// Every live row's snapshots for today, once a day (the scheduler's tick

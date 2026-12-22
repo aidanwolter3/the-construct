@@ -297,17 +297,30 @@ pub fn learned_key(mode: Match, input: &str) -> String {
     }
 }
 
+/// Who wrote what [`learn`] puts in a rule: its key (the input) and its
+/// value (the answer). `None`: a person.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Learned<'a> {
+    pub key: Option<&'a str>,
+    pub value: Option<&'a str>,
+}
+
 /// Teach lookup `compute` that `input` answers `value` (a value of the
 /// computed field), inside the write: a rule (key: [`learned_key`], value)
 /// is added to its collection, unless its rules already answer that. A rule
 /// with that key already there is changed only when `overwrite` (a hand
 /// edit; a model never replaces a rule). Within the caps, else nothing is
-/// learned. Answers whether a rule was added or changed.
+/// learned. Answers whether a rule was added or changed. `writers`: who the
+/// key and the value count as in the rule (a person: `None`), recorded as
+/// for any write ([`db::note_writes`]), so what Claude or a page wrote
+/// doesn't become the owner's by being learned.
+#[allow(clippy::too_many_arguments)]
 pub fn learn(
     conn: &Connection,
     compute: &Compute,
     input: &str,
     value: &Value,
+    writers: Learned<'_>,
     overwrite: bool,
     now: i64,
     caps: Caps,
@@ -349,9 +362,11 @@ pub fn learn(
         if !overwrite || r.values.get(&vf.id) == Some(&v) {
             return Ok(false);
         }
+        let before = r.values.clone();
         r.values.insert(vf.id.clone(), v);
         r.updated_at = now;
         db::save_row(conn, collection, &r)?;
+        db::note_writes(conn, collection, Some(&before), &r, writers.value, now)?;
         return Ok(true);
     }
     if Rules::load(conn, compute)?.find(input) == Some(&v) {
@@ -365,19 +380,21 @@ pub fn learn(
         tracing::info!(collection, "a lookup rule was not learned: the pod is full");
         return Ok(false);
     }
-    db::insert_row(
-        conn,
-        collection,
-        &Row {
-            id: db::new_id("r"),
-            client_id: None,
-            values,
-            created_at: now,
-            updated_at: now,
-            deleted_at: None,
-            filler: None,
-        },
-    )?;
+    let row = Row {
+        id: db::new_id("r"),
+        client_id: None,
+        values,
+        created_at: now,
+        updated_at: now,
+        deleted_at: None,
+        filler: None,
+    };
+    db::insert_row(conn, collection, &row)?;
+    for (field, writer) in [(&kf.id, writers.key), (&vf.id, writers.value)] {
+        if let Some(w) = writer {
+            db::note_field_writer(conn, collection, &row.id, field, w, now)?;
+        }
+    }
     Ok(true)
 }
 

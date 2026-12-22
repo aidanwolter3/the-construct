@@ -180,3 +180,13 @@ collection's change with them. A scoped credential's grant must also allow `upda
 (decision `mcp-grants`). `define_collection` takes one `filler` as well as `fillers`, and only the second was
 outward; both are. And `restore_collection_version` to a version whose fillers aren't the current ones starts them,
 so it needs `outward` too; other versions stay `edit`'s.
+
+Since then too (2026-12-22, the same audit): the pod itself writes rows of one collection for a write to another, and
+those kept no writer, so they counted as the owner's. A lookup with `learn: true` puts a rule into the collection it
+reads and a snapshot a daily copy into `into`; an `edit` connection could point either at the linked tasks
+collection and have its own words `queued` there, starting an agent run, and a page's text a filler wrote lost its
+mark on the way. A learned rule's value now keeps the writer of the write that taught it (a model's answer: `model`)
+and its key the writer of the input; a rule made from answers cached before is `derived`, since the cache doesn't
+say whose they were. A snapshot's copy keeps its value's writer, else is `derived`, as a lookup's copy is, so a
+row a snapshot made starts no run until a person sets it. And what a definition change below outward computes for
+the rows already there is Claude's. Rows written before this keep what they had.

@@ -469,7 +469,7 @@ fn create(
         deleted_at: None,
         filler: None,
     };
-    let _ = crate::compute::after_write(tx, def, None, &mut row, write, now, caps)?;
+    let _ = crate::compute::after_write(tx, def, None, &mut row, write, None, now, caps)?;
     db::insert_row(tx, &def.name, &row)?;
     Ok(row)
 }
@@ -488,7 +488,7 @@ fn update(
     if model::apply_write(def, &mut row.values, write, Write::Update, caps.text_chars).is_err() {
         return Ok(false);
     }
-    let _ = crate::compute::after_write(tx, def, Some(&before), row, write, now, caps)?;
+    let _ = crate::compute::after_write(tx, def, Some(&before), row, write, None, now, caps)?;
     if row.values == before {
         return Ok(false);
     }
