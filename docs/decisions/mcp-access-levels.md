@@ -171,3 +171,12 @@ is read where its value is written, but that is the use site that opens or embed
 string a use site passes in `params` or `bind` is now read as an address too (`edit_groups::passed_hosts`), and the
 pod's other screens count as known only as written: drawn with the inputs the write just bound, a target shows the
 very address the write passed it.
+
+Since then too (2026-12-22, security audit): three tools did outward work an `edit` connection could reach through
+an argument nobody checked. `apply_change`'s layout edits (`apps`) wrote layouts in Collections' own transaction, past
+the construct's write check, so a button acting outward or a picture on a new site was accepted there; they are now
+held to that check (`construct::write::no_new_outward`) over everything the call moved, and a refusal undoes the
+collection's change with them. A scoped credential's grant must also allow `update_layout` for a call with `apps`
+(decision `mcp-grants`). `define_collection` takes one `filler` as well as `fillers`, and only the second was
+outward; both are. And `restore_collection_version` to a version whose fillers aren't the current ones starts them,
+so it needs `outward` too; other versions stay `edit`'s.

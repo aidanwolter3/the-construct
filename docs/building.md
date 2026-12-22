@@ -334,6 +334,8 @@ never writes code: it declares typed fields (`text`, `number`, `bool`, `date`, `
   (`base_version` is the version `get_layout` shows) in the same step, and every layout is checked as devices draw
   it, bound with what home passes it. If one would break, nothing applies and `breaks_layout` names the layout and
   binding.
+  The edits need what `update_layout` needs: below `outward` access one that adds an outward action or a new site
+  is refused, and the change with it (decision [`mcp-access-levels`](decisions/mcp-access-levels.md)).
 - **Safe schema changes.** Fields have permanent ids. A rename keeps the old name as an alias; a removal hides the
   field and keeps its data 30 days (`restore_field`); a type change converts row by row and keeps what doesn't
   convert aside. A write made under an older definition (an offline device) still lands.

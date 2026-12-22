@@ -878,8 +878,10 @@ const OUTWARD_HISTORY: usize = 100;
 /// `mcp-access-levels`): the owner's tap would run it with the
 /// owner's session, so a button is as outward as the call it makes. Each
 /// name the write moved is checked, followers re-sealed over a changed
-/// component too. In the write's transaction.
-fn no_new_outward(
+/// component too. In the write's transaction: every caller of a write
+/// above ([`update_layout`] and the rest) outside [`run_write`] runs it over
+/// all it moved.
+pub fn no_new_outward(
     pod: &Pod,
     conn: &Connection,
     has: crate::mcp::Access,
