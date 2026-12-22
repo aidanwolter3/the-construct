@@ -1037,6 +1037,7 @@ pub fn store_scoped(
                             Some(&before),
                             r,
                             &write,
+                            Some(&writer),
                             now,
                             caps,
                         )?);
@@ -1056,7 +1057,14 @@ pub fn store_scoped(
                     let mut r = new_row(item.clone());
                     let write = write_of(def, &mapped, &item);
                     jobs.extend(crate::compute::after_write(
-                        tx, def, None, &mut r, &write, now, caps,
+                        tx,
+                        def,
+                        None,
+                        &mut r,
+                        &write,
+                        Some(&writer),
+                        now,
+                        caps,
                     )?);
                     db::insert_row(tx, name, &r)?;
                     db::note_writes(tx, name, None, &r, Some(&writer), now)?;
@@ -1115,7 +1123,14 @@ pub fn store_scoped(
                     let mut r = new_row(item.clone());
                     let write = write_of(def, &mapped, &item);
                     jobs.extend(crate::compute::after_write(
-                        tx, def, None, &mut r, &write, now, caps,
+                        tx,
+                        def,
+                        None,
+                        &mut r,
+                        &write,
+                        Some(&writer),
+                        now,
+                        caps,
                     )?);
                     db::insert_row(tx, name, &r)?;
                     db::note_writes(tx, name, None, &r, Some(&writer), now)?;
@@ -1137,6 +1152,7 @@ pub fn store_scoped(
                     Some(&before),
                     r,
                     &write,
+                    Some(&writer),
                     now,
                     caps,
                 )?);
@@ -2971,6 +2987,7 @@ async fn fill_details(
                             Some(&before),
                             &mut r,
                             &write,
+                            Some(&writer),
                             now,
                             caps,
                         )?);
@@ -3337,12 +3354,14 @@ async fn fill_timed(pod: &Pod, collection: &str, filler_id: &str, force: bool) -
                             let before = r.values.clone();
                             if apply_item(&mut r, &mapped, item) {
                                 let write = write_of(&d2, &mapped, item);
+                                let writer = db::filler_writer(&f2.id);
                                 jobs.extend(crate::compute::after_write(
                                     tx,
                                     &d2,
                                     Some(&before),
                                     &mut r,
                                     &write,
+                                    Some(&writer),
                                     now,
                                     caps,
                                 )?);
@@ -3353,7 +3372,7 @@ async fn fill_timed(pod: &Pod, collection: &str, filler_id: &str, force: bool) -
                                     &d2.name,
                                     Some(&before),
                                     &r,
-                                    Some(&db::filler_writer(&f2.id)),
+                                    Some(&writer),
                                     now,
                                 )?;
                                 if !d2.snapshots.is_empty() {

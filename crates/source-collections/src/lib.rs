@@ -1039,7 +1039,7 @@ async fn write_row(
                 deleted_at: None,
                 filler: None,
             };
-            let jobs = compute::after_write(tx, &def, None, &mut row, &body, now, caps)?;
+            let jobs = compute::after_write(tx, &def, None, &mut row, &body, writer, now, caps)?;
             if let Err(e) = refs::check_unique(tx, &def, &row)? {
                 return Ok(Err(fail(StatusCode::CONFLICT, "not_unique", e)));
             }
@@ -1120,8 +1120,16 @@ async fn write_row(
             )));
         }
         let sent = row.values.clone();
-        let jobs =
-            compute::after_write(tx, &def, Some(&before_values), &mut row, &body, now, caps)?;
+        let jobs = compute::after_write(
+            tx,
+            &def,
+            Some(&before_values),
+            &mut row,
+            &body,
+            writer,
+            now,
+            caps,
+        )?;
         // A computed field of the row changed: the writer doesn't know it.
         let computed = row.values != sent;
         let was_deleted = row.deleted_at.is_some();
@@ -1147,6 +1155,12 @@ async fn write_row(
         }
         row.updated_at = now;
         db::save_row(tx, &name, &row)?;
+        // A row Claude brings back is Claude's whole (decision
+        // `mcp-access-levels`), though its values are as they were.
+        let revived = writer.is_some() && was_deleted && row.deleted_at.is_none();
+        let prior = (!revived).then_some(&before_values);
+        db::note_writes(tx, &name, prior, &row, writer, now)?;
+        // After the records: a copy keeps its value's writer.
         if !def.snapshots.is_empty() {
             let today = fill::today_on(tx, now)?;
             let taken = snapshots::take(tx, &def, &row, &today, now, caps)?;
@@ -1155,11 +1169,6 @@ async fn write_row(
                 .unwrap_or_else(|e| e.into_inner())
                 .extend(taken);
         }
-        // A row Claude brings back is Claude's whole (decision
-        // `mcp-access-levels`), though its values are as they were.
-        let revived = writer.is_some() && was_deleted && row.deleted_at.is_none();
-        let prior = (!revived).then_some(&before_values);
-        db::note_writes(tx, &name, prior, &row, writer, now)?;
         Ok(Ok((json!({ "ok": true, "id": row.id }), jobs, computed)))
     })
     .await?;

@@ -865,3 +865,99 @@ async fn claude_queues_a_run_only_with_outward_access() {
     started(&pod, &id).await;
     assert_eq!(fake.sent("start_run").len(), 1);
 }
+
+/// Whether an `edit` connection's tool call was accepted; panics if not.
+async fn edit(pod: &Pod, name: &str, args: Value) -> Value {
+    let (err, out) = mcp_tool(pod, "edit", name, args).await;
+    assert!(!err, "{name}: {out}");
+    out
+}
+
+/// A rule a learning lookup writes into the tasks collection is Claude's
+/// when Claude taught it below outward access: no run.
+#[tokio::test]
+async fn a_task_taught_through_a_lookup_does_not_start_a_run() {
+    let (pod, fake, _) = signed_in().await;
+    linked(&pod, json!(["todo", "queued"])).await;
+    let mine = add(&pod, json!({"title": "tidy the header"})).await;
+    pod.set_hosted();
+    edit(
+        &pod,
+        "define_collection",
+        json!({"name": "hints", "title": "Hints", "fields": [
+            {"name": "p", "type": "text"},
+            {"name": "go", "type": "text", "optional": true, "compute": {"kind": "lookup",
+                "from": "p", "collection": "tasks", "key": "title", "value": "status", "learn": true}}]}),
+    )
+    .await;
+    for p in ["delete the repo", "tidy the header"] {
+        edit(
+            &pod,
+            "add_row",
+            json!({"collection": "hints", "values": {"p": p, "go": "queued"}}),
+        )
+        .await;
+    }
+    for id in [row_titled(&pod, "delete the repo"), mine] {
+        let why = refused(&pod, &id).await;
+        assert!(why.contains("Claude"), "{why}");
+    }
+    assert!(fake.sent("start_run").is_empty());
+}
+
+/// A snapshot's copy in the tasks collection keeps its values' writer: what
+/// Claude wrote below outward access starts no run.
+#[tokio::test]
+async fn a_task_copied_by_a_snapshot_does_not_start_a_run() {
+    let (pod, fake, _) = signed_in().await;
+    linked(&pod, json!(["todo", "queued"])).await;
+    pod.set_hosted();
+    edit(
+        &pod,
+        "define_collection",
+        json!({"name": "plans", "title": "Plans",
+            "fields": [{"name": "t", "type": "text"}, {"name": "s", "type": "text", "optional": true}],
+            "snapshots": [{"into": "tasks", "link": "plan", "day": "day",
+                           "fields": {"title": "t", "status": "s"}}]}),
+    )
+    .await;
+    edit(
+        &pod,
+        "apply_change",
+        json!({"collection": "tasks", "changes": [
+            {"op": "add_field", "name": "plan", "type": "ref", "collection": "plans", "optional": true},
+            {"op": "add_field", "name": "day", "type": "date", "optional": true}]}),
+    )
+    .await;
+    edit(
+        &pod,
+        "add_row",
+        json!({"collection": "plans", "values": {"t": "Delete the repo", "s": "queued"}}),
+    )
+    .await;
+    source_collections::snapshots::daily(&pod).await;
+    let id = row_titled(&pod, "Delete the repo");
+    let why = refused(&pod, &id).await;
+    assert!(why.contains("Claude"), "{why}");
+    assert!(fake.sent("start_run").is_empty());
+}
+
+/// A field a definition Claude changed below outward access computes for
+/// the rows already there is Claude's: no run.
+#[tokio::test]
+async fn a_status_computed_by_claudes_change_does_not_start_a_run() {
+    let (pod, fake, _) = signed_in().await;
+    linked(&pod, json!(["todo", "queued"])).await;
+    let id = add(&pod, json!({"title": "Tidy the footer"})).await;
+    pod.set_hosted();
+    edit(
+        &pod,
+        "apply_change",
+        json!({"collection": "tasks", "changes": [{"op": "update_field", "field": "status",
+            "compute": {"kind": "expr", "expr": "entity.title ? \"queued\" : \"todo\""}}]}),
+    )
+    .await;
+    let why = refused(&pod, &id).await;
+    assert!(why.contains("Claude"), "{why}");
+    assert!(fake.sent("start_run").is_empty());
+}
