@@ -115,6 +115,10 @@
     "category": "row",
     "use_when": "Any row with something at either end: a leading icon, checkbox or picture, a title and a muted line, a trailing tag or value, a ›."
   },
+  "labeled_section": {
+    "category": "container",
+    "use_when": "A section that may have nothing in it: a quiet heading over a list, card or text, heading and all hidden while the list has no rows or the value is empty."
+  },
   "labeled_text": {
     "category": "row",
     "use_when": "One field of an item on its own screen (Description, Notes), hidden while empty."

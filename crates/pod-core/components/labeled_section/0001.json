@@ -1,0 +1,198 @@
+{
+  "note": "A section: a quiet heading over its content, shown only while there is something in it",
+  "component": {
+    "doc": "A section of a page: a quiet heading (core:section_label) over its children (usually one core:grouped_list or a card), spacing apart in a column. Given count (a list's query, {query_key, where?}, the same the list inside has), the whole section, heading included, shows only while that query has rows; given when (a binding such as $item.notes), only while that value is set; without either it always shows. Give at most one of the two (count wins). A group of a list that may be empty, an optional note, a list of search matches. It adds no space above itself: put sections in a core://Column whose spacing sets them apart, or use core:titled_section, which brings its own space above. For something at the end of the heading's line use core:section_label_row; to say a list is empty rather than hide it use core:counted_list.",
+    "params": [
+      {
+        "name": "text",
+        "type": "text",
+        "doc": "The heading (bindings allowed).",
+        "required": true
+      },
+      {
+        "name": "spacing",
+        "type": "number",
+        "doc": "Space between the heading and the children, and between the children, in dp; 0 leaves it out.",
+        "default": 10
+      },
+      {
+        "name": "count",
+        "type": "json",
+        "doc": "A list's count query, {query_key, where?}, as a core://Conditional's count: the section shows only while it has rows. Left out, it isn't tested."
+      },
+      {
+        "name": "when",
+        "type": "binding",
+        "doc": "A binding (such as $item.notes, often what the section shows): the section shows only while it is set, as a core://Conditional's value. Left out, it isn't tested.",
+        "default": ""
+      }
+    ],
+    "children": true,
+    "template": {
+      "type": "core://IfArg",
+      "arg": "count",
+      "then": {
+        "type": "core://Conditional",
+        "count": "$arg.count",
+        "content": {
+          "type": "core://Column",
+          "spacing_dp": {
+            "type": "core://IfArg",
+            "arg": "spacing",
+            "then": "$arg.spacing"
+          },
+          "children": [
+            {
+              "type": "core://Use",
+              "component": "core:section_label",
+              "args": {
+                "text": "$arg.text"
+              }
+            },
+            {
+              "type": "core://Children"
+            }
+          ]
+        }
+      },
+      "else": {
+        "type": "core://IfArg",
+        "arg": "when",
+        "then": {
+          "type": "core://Conditional",
+          "value": "$arg.when",
+          "content": {
+            "type": "core://Column",
+            "spacing_dp": {
+              "type": "core://IfArg",
+              "arg": "spacing",
+              "then": "$arg.spacing"
+            },
+            "children": [
+              {
+                "type": "core://Use",
+                "component": "core:section_label",
+                "args": {
+                  "text": "$arg.text"
+                }
+              },
+              {
+                "type": "core://Children"
+              }
+            ]
+          }
+        },
+        "else": {
+          "type": "core://Column",
+          "spacing_dp": {
+            "type": "core://IfArg",
+            "arg": "spacing",
+            "then": "$arg.spacing"
+          },
+          "children": [
+            {
+              "type": "core://Use",
+              "component": "core:section_label",
+              "args": {
+                "text": "$arg.text"
+              }
+            },
+            {
+              "type": "core://Children"
+            }
+          ]
+        }
+      }
+    },
+    "examples": [
+      {
+        "args": {
+          "text": "On the way",
+          "count": {
+            "query_key": "collection:parcels",
+            "where": [
+              {
+                "field": "delivered",
+                "equals": "false"
+              }
+            ]
+          }
+        },
+        "children": [
+          {
+            "type": "core://Use",
+            "component": "core:grouped_list",
+            "children": [
+              {
+                "type": "core://List",
+                "query_key": "collection:parcels",
+                "where": [
+                  {
+                    "field": "delivered",
+                    "equals": "false"
+                  }
+                ],
+                "spacing_dp": 1,
+                "item_template": {
+                  "type": "core://Use",
+                  "component": "core:item_row",
+                  "args": {
+                    "title": "$item.name",
+                    "meta": "$item.carrier",
+                    "leading": false
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "note": "a group of a list, gone with its heading while it has no rows"
+      },
+      {
+        "args": {
+          "text": "Notes",
+          "when": "$item.notes",
+          "spacing": 14
+        },
+        "children": [
+          {
+            "type": "core://Use",
+            "component": "core:card",
+            "children": [
+              {
+                "type": "core://Text",
+                "value_expr": "$item.notes",
+                "style": "Body"
+              }
+            ]
+          }
+        ],
+        "note": "an optional field of a plant on its screen, shown while it is set"
+      },
+      {
+        "args": {
+          "text": "Preferences",
+          "spacing": 8
+        },
+        "children": [
+          {
+            "type": "core://Use",
+            "component": "core:grouped_list",
+            "children": [
+              {
+                "type": "core://Use",
+                "component": "core:item_row",
+                "args": {
+                  "title": "Units",
+                  "meta": "Metric",
+                  "leading": false
+                }
+              }
+            ]
+          }
+        ],
+        "note": "a section that always shows, over a menu"
+      }
+    ]
+  }
+}
