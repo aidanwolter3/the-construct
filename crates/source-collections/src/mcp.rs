@@ -307,7 +307,8 @@ pub fn access(tool: &str, args: &Value) -> Option<Access> {
     };
     Some(match tool {
         "collections_status" | "export_collection" => Access::Read,
-        "define_collection" if has("fillers") => Access::Outward,
+        // One filler or several: `define` reads both keys.
+        "define_collection" if has("fillers") || has("filler") => Access::Outward,
         "apply_change"
             if args["changes"]
                 .as_array()
@@ -1619,12 +1620,16 @@ fn breaks_layout(
 
 /// Inside the change set's transaction: write `edits`
 /// to the construct (as `update_layout` does), then check every layout as
-/// clients draw it against `defs`. `Ok(Err(_))`: refused; roll back.
+/// clients draw it against `defs`. `below`: the call's access when it is
+/// below outward, whose layouts reach nothing new (decision
+/// `mcp-access-levels`), as `update_layout`'s don't. `Ok(Err(_))`: refused;
+/// roll back.
 #[allow(clippy::type_complexity)]
 fn construct_commit(
     tx: &rusqlite::Transaction<'_>,
     pod: &Pod,
     edits: &[Value],
+    below: Option<Access>,
     defs: &HashMap<String, Definition>,
     before: &HashMap<String, Definition>,
 ) -> rusqlite::Result<Result<(Vec<(String, i64)>, Vec<(String, i64)>), Value>> {
@@ -1650,6 +1655,12 @@ fn construct_commit(
                 return Ok(Err(b));
             }
         }
+    }
+    if let Some(has) = below
+        && let Err(mut b) = cwrite::no_new_outward(pod, tx, has, &moved)
+    {
+        b["status"] = json!(403);
+        return Ok(Err(b));
     }
     let feeds: Vec<String> = cwrite::home_feeds(tx)
         .into_iter()
@@ -1691,6 +1702,17 @@ async fn commit(
     // The layout edits, and the check of every layout as devices draw it,
     // happen in the change set's transaction below.
     let edits = construct_edits(args, &note)?;
+    // A scoped credential edits layouts only if its grant lets it call the
+    // tool that does (decision `mcp-grants`).
+    if !edits.is_empty()
+        && pod_core::grant::current().is_some_and(|g| !g.allows_tool("update_layout"))
+    {
+        let mut body = pod_core::grant::refusal("editing layouts (apps)");
+        body["status"] = json!(403);
+        return Err(body);
+    }
+    // Read here: the task-local doesn't reach the blocking thread.
+    let below = pod_core::mcp::call_access().filter(|a| *a < Access::Outward);
     let catalog_apps = {
         pod.blocking(move |s| s.with_conn(db::all_defs))
             .await
@@ -1759,7 +1781,7 @@ async fn commit(
         for id in &to_recompute {
             jobs.extend(crate::compute::backfill(tx, &def, id, true, caps.rows, now, caps)?);
         }
-        let (versions, moved) = match construct_commit(tx, &pod2, &edits, &others, &before)? {
+        let (versions, moved) = match construct_commit(tx, &pod2, &edits, below, &others, &before)? {
             Ok(vm) => vm,
             Err(b) => return Ok(Err(b)),
         };
@@ -1942,6 +1964,19 @@ async fn restore_version(pod: &Pod, caps: crate::Caps, args: &Value) -> Result<V
         .ok_or_else(|| json!({ "error": "version_not_found", "collection": name, "version": n, "status": 404 }))?;
     let planned = changes::restore(&def, &old, pod_core::util::now_secs(), caps.fields)
         .map_err(|e| json!({ "error": "invalid_change", "detail": e, "status": 400 }))?;
+    // A filler it brings back (or changes) fetches again, as `set_filler`
+    // does, which is outward (decision `mcp-access-levels`).
+    if let Some(has) = pod_core::mcp::call_access().filter(|a| *a < Access::Outward)
+        && !planned.fillers_changed(&def).is_empty()
+    {
+        let mut body = pod_core::mcp::access_too_low(
+            "restore_collection_version to a version with other fillers",
+            Access::Outward,
+            has,
+        );
+        body["status"] = json!(403);
+        return Err(body);
+    }
     let note = note_arg(args, &format!("Restored version {n}"));
     commit(pod, caps, &name, version, planned, args, note).await
 }

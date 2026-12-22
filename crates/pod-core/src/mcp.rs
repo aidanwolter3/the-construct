@@ -231,7 +231,7 @@ fn core_tool_needs(name: &str, _args: &Value) -> Option<Access> {
 }
 
 /// The refusal of a call that needs more access than the connection has.
-fn access_too_low(name: &str, needs: Access, has: Access) -> Value {
+pub fn access_too_low(name: &str, needs: Access, has: Access) -> Value {
     json!({
         "error": "access_too_low",
         "tool": name,
