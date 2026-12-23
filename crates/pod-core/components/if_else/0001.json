@@ -1,0 +1,209 @@
+{
+  "note": "One of two things, by one test: what slot then holds while it is true, what slot else holds while it isn't",
+  "component": {
+    "doc": "One of two things, by one test written once: the nodes in slot then while the test holds, the nodes in slot else while it doesn't. The test is a core://Conditional's: value (a binding) is set, or equals `equals`; or, given count (a list's query, {query_key, where?}), that query has rows. A row that opens something only when it has a link, a status in one of two tones, a button that becomes Undo, a draft's next step. Slots are passed on the use: \"slots\": {\"then\": [...], \"else\": [...]}; a slot's several nodes stand in a column, and a slot left out draws nothing. It adds no container: it goes among the children of a core://Row or core://Column, on whose line the one that shows is laid out. To test for a blank value leave equals out and put what a blank shows in else. For one thing that shows or doesn't use core://Conditional itself, and for a list or a line saying it is empty core:counted_list.",
+    "params": [
+      {
+        "name": "value",
+        "type": "binding",
+        "doc": "What is tested, a binding such as $item.url or ${local://device#size_class}: true while it is set (not blank, 0 or false), or, with equals, while it equals that. Left out with count.",
+        "default": ""
+      },
+      {
+        "name": "equals",
+        "type": "text",
+        "doc": "The value it is compared with (bindings allowed). Left out, the test is whether value is set.",
+        "default": ""
+      },
+      {
+        "name": "count",
+        "type": "json",
+        "doc": "Instead of value: a list's count query, {query_key, where?}, as a core://Conditional's count, true while it has rows."
+      }
+    ],
+    "children": true,
+    "template": {
+      "type": "core://Fragment",
+      "children": [
+        {
+          "type": "core://IfArg",
+          "slot": "then",
+          "then": {
+            "type": "core://Conditional",
+            "value": {
+              "type": "core://IfArg",
+              "arg": "value",
+              "then": "$arg.value"
+            },
+            "equals": {
+              "type": "core://IfArg",
+              "arg": "equals",
+              "equals": "",
+              "else": "$arg.equals"
+            },
+            "count": {
+              "type": "core://IfArg",
+              "arg": "count",
+              "then": "$arg.count"
+            },
+            "content": {
+              "type": "core://Children",
+              "slot": "then"
+            }
+          }
+        },
+        {
+          "type": "core://IfArg",
+          "slot": "else",
+          "then": {
+            "type": "core://Conditional",
+            "value": {
+              "type": "core://IfArg",
+              "arg": "value",
+              "then": "$arg.value"
+            },
+            "equals": {
+              "type": "core://IfArg",
+              "arg": "equals",
+              "equals": "",
+              "else": "$arg.equals"
+            },
+            "count": {
+              "type": "core://IfArg",
+              "arg": "count",
+              "then": "$arg.count"
+            },
+            "not": true,
+            "content": {
+              "type": "core://Children",
+              "slot": "else"
+            }
+          }
+        }
+      ]
+    },
+    "examples": [
+      {
+        "args": {
+          "value": "$item.url"
+        },
+        "slots": {
+          "then": [
+            {
+              "type": "core://Tappable",
+              "on_click": {
+                "intent": "action.link.open",
+                "url": "$item.url"
+              },
+              "content_description": "Open $item.name",
+              "content": {
+                "type": "core://Use",
+                "component": "core:chevron_row",
+                "args": {},
+                "children": [
+                  {
+                    "type": "core://Text",
+                    "value_expr": "$item.name",
+                    "style": "Label"
+                  }
+                ]
+              }
+            }
+          ],
+          "else": [
+            {
+              "type": "core://Use",
+              "component": "core:grouped_row",
+              "args": {},
+              "children": [
+                {
+                  "type": "core://Text",
+                  "value_expr": "$item.name",
+                  "style": "Label"
+                }
+              ]
+            }
+          ]
+        },
+        "note": "a club in a list, which opens its site only if it has one"
+      },
+      {
+        "args": {
+          "value": "$item.watered",
+          "equals": "true"
+        },
+        "slots": {
+          "then": [
+            {
+              "type": "core://Use",
+              "component": "core:pill",
+              "args": {
+                "text": "Watered",
+                "tone": "success"
+              }
+            }
+          ],
+          "else": [
+            {
+              "type": "core://Use",
+              "component": "core:pill",
+              "args": {
+                "text": "Thirsty",
+                "tone": "error"
+              }
+            }
+          ]
+        },
+        "note": "a plant's status, in one of two tones"
+      },
+      {
+        "args": {
+          "count": {
+            "query_key": "collection:loans",
+            "where": [
+              {
+                "field": "returned",
+                "equals": "false"
+              }
+            ]
+          }
+        },
+        "slots": {
+          "then": [
+            {
+              "type": "core://Text",
+              "value_expr": "Books to take back",
+              "style": "Label"
+            },
+            {
+              "type": "core://Use",
+              "component": "core:muted_text",
+              "args": {
+                "text": "$count on loan",
+                "count": {
+                  "query_key": "collection:loans",
+                  "where": [
+                    {
+                      "field": "returned",
+                      "equals": "false"
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "else": [
+            {
+              "type": "core://Use",
+              "component": "core:muted_text",
+              "args": {
+                "text": "Nothing on loan"
+              }
+            }
+          ]
+        },
+        "note": "a library card's summary, by whether a list has rows"
+      }
+    ]
+  }
+}
