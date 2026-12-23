@@ -364,6 +364,75 @@ async fn a_second_pod_adopts_a_published_layout_and_keeps_it_after_a_revoke() {
     assert!(mine.to_string().contains("Fix the gate"), "{mine}");
 }
 
+/// A publication kept shared never sends out words nobody reviewed: text in
+/// a component's argument waits for a review like any other, and a write
+/// through a connection below outward access, which may not publish
+/// (decision `mcp-access-levels`), always waits.
+#[tokio::test]
+async fn a_kept_publication_waits_for_new_words_and_for_outward_access() {
+    let env = env().await;
+    let ann = env.pod("ann").await;
+    let a = env.connect(&ann).await;
+    let edit = env.connect_with(&ann, "edit").await;
+    let page = |spacing: i64, meta: &str| {
+        json!({"type": "core://Page", "title": "Calls", "root": {"type": "core://Column",
+            "spacing_dp": spacing, "children": [{"type": "core://Use",
+                "component": "core:icon_row",
+                "args": {"icon": "check", "title": "Call", "meta": meta}}]}})
+    };
+    ok(&env, &a, "set_handle", json!({"handle": "ann"})).await;
+    let list = ok(
+        &env,
+        &a,
+        "create_layout",
+        json!({"title": "Calls", "layout": page(8, "Monday")}),
+    )
+    .await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let review = ok(&env, &a, "publish", json!({"name": list})).await;
+    assert!(review["flags"].to_string().contains("Monday"), "{review}");
+    ok(
+        &env,
+        &a,
+        "publish",
+        json!({"name": list, "confirm": review["review_id"], "keep_shared": true}),
+    )
+    .await;
+    let kept = |access: String, layout: Value| {
+        let (env, a, list) = (&env, &a, &list);
+        async move {
+            ok(
+                env,
+                &access,
+                "update_layout",
+                json!({"app": list, "layout": layout}),
+            )
+            .await;
+            ok(env, a, "list_publications", json!({})).await["publications"][0].clone()
+        }
+    };
+
+    // Nothing new to read, written with outward access: it goes out.
+    let p = kept(a.clone(), page(9, "Monday")).await;
+    assert_eq!(p["version"], 2, "{p}");
+    // New words in an argument wait.
+    let p = kept(a.clone(), page(9, "Dr Example, 555-0100")).await;
+    assert_eq!(p["version"], 2, "{p}");
+    assert!(
+        p["pending_review"].to_string().contains("Dr Example"),
+        "{p}"
+    );
+    // So does anything written below outward access.
+    let p = kept(edit.clone(), page(10, "Monday")).await;
+    assert_eq!(p["version"], 2, "{p}");
+    assert!(
+        p["pending_review"].to_string().contains("outward access"),
+        "{p}"
+    );
+}
+
 /// A list of chores with each row's picture from `url`.
 fn pictured(url: &str) -> Value {
     json!({"type": "core://List", "query_key": "collection:chores", "item_template":

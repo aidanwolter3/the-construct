@@ -210,7 +210,8 @@ share screen.
   each literal text or URL that would go out. A reference to one row is refused. `publish {name, confirm:
   <review_id>}` shares exactly what was reviewed (the id covers the closure's root and the interface, so a
   collection's title, options or defaults changed since need a new review) and answers the share link (`share-…`); `leave_out` leaves
-  elements out, `keep_shared: true` sends later versions without asking while they bring no new text or URLs.
+  elements out, `keep_shared: true` sends later versions without asking while they bring no new text or URLs
+  and were not written through a connection below outward access (those wait as `pending_review`).
   Only `visibility: link` (unlisted) for now. The shelf is the server's, outside the pod's storage quota, so a pod
   keeps at most 20 live publications (`too_many_publications`: revoke one first), each of at most 1 MiB of
   elements (`too_large`).

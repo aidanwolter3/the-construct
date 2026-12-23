@@ -1097,7 +1097,10 @@ pub(crate) async fn run_write(
     // Publications kept shared follow their names (decision `sharing`).
     if p.shelf().is_some() && !moved.is_empty() {
         let q = p.clone();
-        let _ = crate::timing::spawn_blocking(move || super::share::after_write(&q, &moved)).await;
+        // Read here: the task-local doesn't reach the blocking thread.
+        let below = crate::mcp::below_outward();
+        let _ = crate::timing::spawn_blocking(move || super::share::after_write(&q, &moved, below))
+            .await;
     }
     Ok(answer)
 }

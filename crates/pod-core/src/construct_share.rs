@@ -407,20 +407,64 @@ fn flag(kind: &str, element: &str, at: &str, value: &str) -> Value {
     json!({ "kind": kind, "element": element, "at": at, "value": value })
 }
 
-/// The keys whose literal strings are text a person reads.
-const TEXT_KEYS: &[&str] = &[
-    "value",
-    "value_expr",
-    "label",
-    "title",
-    "text",
-    "placeholder",
-    "content_description",
-    "subtitle",
-    "message",
-    "body",
-    "doc",
-    "note",
+/// The keys of the vocabulary whose strings are structure, not words: names
+/// of things, looks and choices from a fixed list. A literal under any other
+/// key is flagged, so text under a key nobody listed here (a new field, a
+/// component's argument) is shown to the owner, not missed. Not used inside
+/// a component's `args`, whose names are the component's own.
+const STRUCTURE_KEYS: &[&str] = &[
+    // What an element is and names.
+    "id",
+    "name",
+    "component",
+    "needs",
+    "slot_id",
+    "provider_uri",
+    "layout",
+    "app",
+    "route",
+    "presentation",
+    "pin",
+    "as",
+    "el",
+    // Data it reads or writes: the sources turn the owner's into inputs.
+    "data",
+    "query_key",
+    "merge_query_keys",
+    "entity_uri",
+    "target_uri",
+    "field",
+    "fields",
+    "focus",
+    "sort_by",
+    "group_by",
+    "aspect_field",
+    "count_field",
+    "payload_field",
+    "points",
+    "tag",
+    // Looks.
+    "style",
+    "size",
+    "weight",
+    "shape",
+    "align",
+    "justify",
+    "position",
+    "orientation",
+    "color",
+    "colors",
+    "background",
+    "content_color",
+    "border_color",
+    "active_tint",
+    "active_icon",
+    "none_color",
+    "highlight_color",
+    "muted_color",
+    "blurhash",
+    "date",
+    "older_than",
 ];
 
 /// What `s` says once expressions (`$…`, `${…}`) are taken out.
@@ -522,17 +566,27 @@ pub(crate) fn flags_of(v: &Value, element: &str, out: &mut Vec<Value>) {
 }
 
 fn flags_in(v: &Value, element: &str, at: &str, key: Option<&str>, out: &mut Vec<Value>) {
-    flags_at(v, element, at, key, false, out);
+    flags_at(v, element, at, key, Within::Node, out);
 }
 
-/// [`flags_in`]; `payload`: inside an action's payload, where every
-/// literal string is what the action sends.
+/// Where [`flags_at`] is in an element.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Within {
+    Node,
+    /// The arguments of a component: their names are its own, so every
+    /// literal may be text it draws.
+    Args,
+    /// An action's payload: every literal string is what the action sends.
+    Payload,
+}
+
+/// [`flags_in`], `within` a part of the element.
 fn flags_at(
     v: &Value,
     element: &str,
     at: &str,
     key: Option<&str>,
-    payload: bool,
+    within: Within,
     out: &mut Vec<Value>,
 ) {
     match v {
@@ -543,20 +597,17 @@ fn flags_at(
                 out.push(f);
             } else if names_host(s) {
                 out.push(flag("url", element, at, s));
-            } else if payload {
-                if literal_text(s).chars().any(char::is_alphanumeric) {
-                    out.push(flag("payload", element, at, s));
-                }
-            } else if key.is_some_and(|k| TEXT_KEYS.contains(&k)) {
-                let t = literal_text(s);
-                if t.chars().any(char::is_alphanumeric) {
-                    out.push(flag("text", element, at, s));
-                }
+            } else if !literal_text(s).chars().any(char::is_alphanumeric) {
+                // Only expressions: nothing of the owner's is written here.
+            } else if within == Within::Payload {
+                out.push(flag("payload", element, at, s));
+            } else if within == Within::Args || !key.is_some_and(|k| STRUCTURE_KEYS.contains(&k)) {
+                out.push(flag("text", element, at, s));
             }
         }
         Value::Array(a) => {
             for (i, c) in a.iter().enumerate() {
-                flags_at(c, element, &format!("{at}/{i}"), key, payload, out);
+                flags_at(c, element, &format!("{at}/{i}"), key, within, out);
             }
         }
         Value::Object(o) => {
@@ -575,14 +626,31 @@ fn flags_at(
                     out.push(flag("device", element, &format!("{at}/command"), c));
                 }
             }
+            let is_node = o
+                .get("type")
+                .and_then(Value::as_str)
+                .is_some_and(|t| t.starts_with("core://"));
             for (k, c) in o {
-                if k == "type" || k == "ref" || k == "icon" || k == "intent" {
+                if k == "ref" || k == "icon" || k == "intent" {
+                    continue;
+                }
+                // Among arguments, `type` is a name like any other.
+                if k == "type" && (is_node || within != Within::Args) {
                     continue;
                 }
                 if tag.is_some() && matches!(k.as_str(), "endpoint" | "path" | "command") {
                     continue;
                 }
-                let inner = payload || (tag.is_some() && k == "payload");
+                let inner = if within == Within::Payload || (tag.is_some() && k == "payload") {
+                    Within::Payload
+                } else if is_node && k == "args" {
+                    Within::Args
+                } else if is_node || tag.is_some() {
+                    // A node or an intent passed as an argument.
+                    Within::Node
+                } else {
+                    within
+                };
                 flags_at(
                     c,
                     element,
@@ -1674,8 +1742,10 @@ fn publish_blocking(pod: &Pod, args: &Value) -> Result<Value, Value> {
 
 /// After a write on the owner's pod: publications kept shared get the new
 /// version of what they publish, unless it brings new text or URLs (then it
-/// waits for review). Blocking; failures are logged.
-pub fn after_write(pod: &Pod, moved: &[(String, i64)]) {
+/// waits for review). `below_outward`: Claude wrote it through a connection
+/// that may not publish (decision `mcp-access-levels`), so its version
+/// always waits. Blocking; failures are logged.
+pub fn after_write(pod: &Pod, moved: &[(String, i64)], below_outward: bool) {
     let Some((me, shelf)) = pod.shelf().map(|(i, s)| (i.to_owned(), s.clone())) else {
         return;
     };
@@ -1700,6 +1770,13 @@ pub fn after_write(pod: &Pod, moved: &[(String, i64)]) {
         });
         let outcome = match r {
             Ok(Ok(prep)) if prep.root == p.root => continue,
+            Ok(Ok(prep)) if below_outward => shelf.set_pending(
+                &p.link,
+                Some(&json!({
+                    "reason": "changed through a connection without outward access: call publish for it",
+                    "flags": prep.flags,
+                })),
+            ),
             Ok(Ok(prep)) if flags_approved(&prep.flags, &p.approved) => {
                 let mut approved = p.approved.clone();
                 approved["flags"] = json!(prep.flags);
@@ -2721,6 +2798,49 @@ mod tests {
         assert_eq!(flags.len(), 2, "{flags:?}");
         let kinds: BTreeSet<&str> = flags.iter().filter_map(|f| f["kind"].as_str()).collect();
         assert_eq!(kinds, BTreeSet::from(["text", "url"]));
+    }
+
+    /// Text is flagged whatever key it sits under: a component's own
+    /// argument names, a node's lesser texts, a filter's word, a
+    /// parameter's default. Structure isn't.
+    #[test]
+    fn text_is_flagged_under_any_key() {
+        let mut flags = Vec::new();
+        flags_in(
+            &json!({"title": "Calls",
+                "params": [{"name": "who", "type": "text", "default": "Rex"}],
+                "node": {"type": "core://Column", "align": "Center", "children": [
+                    {"type": "core://Use", "ref": "@core/icon_row", "args": {
+                        "icon": "phone", "title": "Call", "meta": "Dr Example, 555-0100",
+                        "name": "Dana", "trailing": "$item.at",
+                        "child": {"type": "core://Text", "style": "Body",
+                            "value_expr": "Bring the form"}}},
+                    {"type": "core://List", "query_key": "collection:$in.calls",
+                        "empty_text": "Nobody to call",
+                        "where": [{"field": "who", "equals": "Sam"}],
+                        "item_template": {"type": "core://IconButton", "icon": "star",
+                            "active_content_description": "Unstar the clinic"}}]}}),
+            "c-x",
+            "",
+            None,
+            &mut flags,
+        );
+        let vals: BTreeSet<&str> = flags.iter().filter_map(|f| f["value"].as_str()).collect();
+        assert_eq!(
+            vals,
+            BTreeSet::from([
+                "Calls",
+                "Rex",
+                "Call",
+                "Dr Example, 555-0100",
+                "Dana",
+                "Bring the form",
+                "Nobody to call",
+                "Sam",
+                "Unstar the clinic",
+            ]),
+            "{flags:?}"
+        );
     }
 
     #[test]
