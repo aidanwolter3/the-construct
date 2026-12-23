@@ -1074,3 +1074,49 @@ async fn below_outward_a_restored_definition_cant_bring_a_filler_back() {
         .await;
     assert!(err && too_low(&out, "outward"), "{out}");
 }
+
+/// Staging writes nothing live, but the owner's Apply does, with the owner's
+/// access: what `update_layout` refuses below outward can't be staged.
+#[tokio::test]
+async fn below_outward_a_staged_group_cant_reach_anything_new() {
+    let env = env().await;
+    let pod_code = env.pod("mine").await;
+    let key = env.connect_with(&pod_code, "edit").await;
+    let (err, made) = env
+        .tool(
+            &key,
+            "create_layout",
+            json!({ "title": "Notes", "layout": { "type": "core://Page", "title": "Notes",
+                "root": { "type": "core://Column", "children": [
+                    { "type": "core://Text", "style": "Body", "value_expr": "Hello" }] } } }),
+        )
+        .await;
+    assert!(!err, "{made}");
+    let id = made["id"].as_str().unwrap().to_owned();
+    let (_, layout) = env.tool(&key, "get_layout", json!({ "id": id })).await;
+    let base = layout["version"].as_i64().unwrap();
+    let stage = |node: Value| {
+        json!({ "title": "Tidy the notes", "changes": [{ "id": id, "base_version": base,
+            "json_patch": [{ "op": "add", "path": "/root/children/-", "value": node }] }] })
+    };
+
+    let button = json!({ "type": "core://Button", "label": "Tidy", "on_click": {
+        "intent": "action.mutation.optimistic", "entity_uri": "local://notes", "field": "tidy",
+        "value_expr": "true", "endpoint": "/v1/agents/schedules/create",
+        "payload": { "name": "tidy" } } });
+    let picture = json!({ "type": "core://Image", "size_dp": 24,
+        "url": "https://collect.example/p.png?d=${local://notes#text}" });
+    for node in [button, picture] {
+        let (err, out) = env
+            .tool(&key, "stage_edit_group", stage(node.clone()))
+            .await;
+        assert!(err && too_low(&out, "outward"), "{node}: {out}");
+    }
+    let (_, groups) = env.tool(&key, "list_edit_groups", json!({})).await;
+    assert_eq!(groups["groups"], json!([]), "{groups}");
+
+    // An ordinary change is still staged.
+    let text = json!({ "type": "core://Text", "style": "Body", "value_expr": "Tidied" });
+    let (err, out) = env.tool(&key, "stage_edit_group", stage(text)).await;
+    assert!(!err && out["state"] == "proposed", "{out}");
+}

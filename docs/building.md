@@ -138,7 +138,8 @@ After a change to the tools, the Claude connector needs "Refresh tools list" in 
   [`journeys-and-dry-runs`](decisions/journeys-and-dry-runs.md)).
 - `stage_edit_group {title, why?, walk_id?, changes}` stages writes to the pod's own layouts and `@me/` components
   without making them live. Its report says whether the change is `additive` and whether it is `safe` (a restyle
-  that keeps everything the screen showed and could do). `walk_journey {group}` walks the staged screens.
+  that keeps everything the screen showed and could do). Below outward access, a group that reaches a new outward
+  action or site is refused, as a write would be. `walk_journey {group}` walks the staged screens.
   `apply_edit_group {id, trial?}` makes them live in one step (after a checkpoint), as a trial if asked;
   applying a trial again keeps it, and applying an undone group redoes it. `revert_edit_group {id | since}`
   undoes them. `list_edit_groups`, `list_checkpoints` and `restore_checkpoint {id,
