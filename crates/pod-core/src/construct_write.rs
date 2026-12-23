@@ -811,7 +811,13 @@ pub async fn mcp(pod: &Pod, name: &str, args: &Value) -> Option<Result<Value, Va
         // credential's grant holds inside them too.
         "stage_edit_group" => {
             let g = crate::grant::current();
-            Some(run_write(pod, args, move |p, c, a| super::edit_groups::stage(p, c, a, g.as_ref())).await)
+            let below = crate::mcp::call_access().filter(|a| *a < crate::mcp::Access::Outward);
+            Some(
+                run_write(pod, args, move |p, c, a| {
+                    super::edit_groups::stage(p, c, a, g.as_ref(), below)
+                })
+                .await,
+            )
         }
         "apply_edit_group" => {
             let g = crate::grant::current();

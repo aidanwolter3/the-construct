@@ -922,11 +922,15 @@ fn failing_of(conn: &Connection, walk_id: Option<&str>) -> rusqlite::Result<Fail
 /// `stage_edit_group {title, why?, walk_id?, changes: [{id | component,
 /// base_version, layout | json_patch | definition}]}`: make the writes in a
 /// savepoint rolled back, keep what they would make, and answer the report.
+/// `below`: the call's access when it is below outward, whose group reaches
+/// nothing new (decision `mcp-access-levels`): the owner's Apply makes it
+/// live unchecked, so it is refused here, as `update_layout` would be.
 pub fn stage(
     pod: &Pod,
     conn: &Connection,
     args: &Value,
     grant: Option<&Grant>,
+    below: Option<crate::mcp::Access>,
 ) -> Result<(Value, Vec<(String, i64)>), Value> {
     ensure(conn).map_err(store_err)?;
     let title: String = args["title"]
@@ -1024,11 +1028,15 @@ pub fn stage(
             }
             afters.insert(e.name.clone(), expanded(conn, &h));
         }
-        Ok((moved_names, names_now, objects, afters, warnings))
+        let allowed = match below {
+            Some(has) => write::no_new_outward(pod, conn, has, &moved),
+            None => Ok(()),
+        };
+        Ok((moved_names, names_now, objects, afters, warnings, allowed))
     })();
     conn.execute_batch("ROLLBACK TO edit_group_stage; RELEASE edit_group_stage")
         .map_err(store_err)?;
-    let (moved_names, staged_names, staged_objects, afters, warnings) = staged?;
+    let (moved_names, staged_names, staged_objects, afters, warnings, allowed) = staged?;
 
     // The report: the additive check per authored layout, what re-seals,
     // and what the grant protects.
@@ -1078,6 +1086,7 @@ pub fn stage(
             ));
         }
     }
+    allowed?;
     let followers: Vec<&String> = moved_names
         .iter()
         .filter(|n| !names.contains(n.as_str()))

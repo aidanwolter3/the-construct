@@ -190,3 +190,11 @@ and its key the writer of the input; a rule made from answers cached before is `
 say whose they were. A snapshot's copy keeps its value's writer, else is `derived`, as a lookup's copy is, so a
 row a snapshot made starts no run until a person sets it. And what a definition change below outward computes for
 the rows already there is Claude's. Rows written before this keep what they had.
+
+Since then too (2026-12-23, security audit): `stage_edit_group` rolls its writes back and answers no moved names,
+so the write check saw nothing, and the owner's Apply (`POST /v1/edit-groups/apply`, from Settings or any button
+that calls it) makes the group live with the owner's access, unchecked. An `edit` connection could stage a button
+acting outward, or a picture that sends pod data to a new site, that `update_layout` refuses. Below `outward`,
+staging now runs the same check (`construct::write::no_new_outward`) over everything the group moves, before the
+rollback, and refuses the group. Considered: checking at Apply instead (the pod would refuse the owner's own tap, and
+a group doesn't say who staged it). Groups staged before this stay as they are.
