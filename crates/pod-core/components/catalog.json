@@ -111,6 +111,10 @@
     "category": "row",
     "use_when": "A row that leads with an icon: a title, one muted line, optional trailing text and a ›. The usual row of a menu or a list."
   },
+  "if_else": {
+    "category": "primitive",
+    "use_when": "One of two things by one test: a row that opens something only when it has a link, a status in one of two tones, a button or its Undo. Write the test once instead of two opposite core://Conditional."
+  },
   "item_row": {
     "category": "row",
     "use_when": "Any row with something at either end: a leading icon, checkbox or picture, a title and a muted line, a trailing tag or value, a ›."
