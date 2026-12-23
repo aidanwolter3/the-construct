@@ -115,3 +115,19 @@ the adopter's own reference.**
 - Snapshots pin `@core/` elements too: an adopted copy draws the blueprint parts of the build it was published
   from until a new version is adopted.
 - Types are compared by name only (`type_mismatch` is reported, not converted).
+
+Since then (2026-12-23, security audit): the review missed text, and a kept publication could send it out.
+
+- **Every literal is flagged unless its key is structure.** The review flagged text under twelve known keys
+  (`title`, `label`, `value_expr`…), so a component's own arguments (`meta`, `trailing`, `empty`, any `@me/`
+  component's), a node's `empty_text` or `active_content_description`, a filter's `equals` and a parameter's
+  default were shared without being shown, and `keep_shared` published new ones by itself. The rule is now the
+  other way round: a string under any key is a flag, but for a list of structural keys (names, data references,
+  looks: `STRUCTURE_KEYS`), and inside a component's `args`, whose names are the component's own, every string is.
+  Considered: a longer list of text keys (the next field or component would be missed again).
+- **A write below outward access is never published by itself.** Publishing is `outward` (decision
+  [`mcp-access-levels`](mcp-access-levels.md)), but an `edit` connection's `update_layout` of a kept publication
+  sent out a new version. It now waits as `pending_review`, whatever it changed, until `publish` is called with
+  outward access or a later outward write goes out.
+- A publication kept shared before this has only the old flags approved, so its next version may wait for one more
+  review.
