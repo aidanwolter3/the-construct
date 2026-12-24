@@ -649,3 +649,143 @@ async fn older_notifications_gain_the_subject_field() {
     let b = all.iter().find(|r| r["title"] == "Title b").unwrap();
     assert!(b["subject"].is_null() || b["subject"] == "", "{b}");
 }
+
+/// Who a value of an exported row is from: `None` for the owner's or the
+/// pod's own, plain.
+fn written_by(export: &Value, title: &str, field: &str) -> Option<String> {
+    let row = export["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| &r["values"])
+        .find(|v| v["title"] == title || v["title"]["untrusted"]["content"] == title)
+        .unwrap_or_else(|| panic!("no row {title}: {export}"));
+    row[field]["untrusted"]["from"].as_str().map(str::to_owned)
+}
+
+/// A notification's text is whoever caused it's (a commenter's words), never
+/// the owner's: exported in the untrusted envelope and withheld from a
+/// stripped drawing, before and after it is marked read; what the pod itself
+/// records stays plain (decision `mcp-grants`).
+#[tokio::test]
+async fn a_notifications_text_is_not_the_owners() {
+    let pod = pod();
+    let mut n = note("a", "likes", None);
+    n.image_url = Some("https://pics.example/face.png".into());
+    n.group_key = Some("g".into());
+    let id = pod.notify(vec![n]).await.unwrap()[0].id.clone();
+    let others = ["title", "body", "target_uri", "image_url", "group_key"];
+    let own = ["channel", "channel_key", "layout", "read", "at"];
+    for step in ["new", "read"] {
+        let export = tool(
+            &pod,
+            "export_collection",
+            json!({"collection": "notifications"}),
+        )
+        .await;
+        for f in others {
+            assert_eq!(
+                written_by(&export, "Title a", f).as_deref(),
+                Some("notification"),
+                "{step} {f}: {export}"
+            );
+        }
+        for f in own {
+            assert_eq!(written_by(&export, "Title a", f), None, "{step} {f}");
+        }
+        let drawn = pod
+            .store()
+            .with_conn(|c| {
+                CollectionsAdapter::with_caps(Caps::default()).others_fields(
+                    c,
+                    &format!("collections://notifications/{id}"),
+                    &Default::default(),
+                )
+            })
+            .unwrap();
+        for f in others {
+            assert!(drawn.iter().any(|d| d == f), "{step} {f}: {drawn:?}");
+        }
+        for f in own {
+            assert!(!drawn.iter().any(|d| d == f), "{step} {f}: {drawn:?}");
+        }
+        ok(
+            &pod,
+            "POST",
+            "/v1/collections/notifications/update",
+            Some(json!({"id": id, "read": true})),
+        )
+        .await;
+    }
+}
+
+fn writer_records(pod: &Pod) -> i64 {
+    pod.store()
+        .with_conn(|c| {
+            c.query_row(
+                "SELECT COUNT(*) FROM collections_field_writers WHERE collection = 'notifications'",
+                [],
+                |r| r.get(0),
+            )
+        })
+        .unwrap()
+}
+
+/// A pod whose notifications were stored before their writer was recorded:
+/// they are marked when it opens, as new ones are.
+#[tokio::test]
+async fn older_notifications_are_marked_as_others() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("server.db");
+    let open = || -> Pod {
+        Arc::new(AppState::new(
+            pod_core::store::Store::open(&path).unwrap(),
+            adapters(),
+        ))
+    };
+    let recorded = {
+        let pod = open();
+        sessions(&pod);
+        pod.notify(vec![note("a", "likes", None)]).await.unwrap();
+        let n = writer_records(&pod);
+        pod.store()
+            .with_conn(|c| {
+                c.execute_batch(
+                    "DELETE FROM collections_field_writers;
+                     DELETE FROM schema_migrations WHERE name = 'notification_writers';",
+                )
+            })
+            .unwrap();
+        n
+    };
+    let pod = open();
+    assert_eq!(writer_records(&pod), recorded);
+    let export = tool(
+        &pod,
+        "export_collection",
+        json!({"collection": "notifications"}),
+    )
+    .await;
+    for f in ["title", "body", "target_uri", "dedupe_key"] {
+        assert_eq!(
+            written_by(&export, "Title a", f).as_deref(),
+            Some("notification"),
+            "{f}: {export}"
+        );
+    }
+    assert_eq!(written_by(&export, "Title a", "channel"), None);
+}
+
+/// The records of who wrote a notification go with it.
+#[tokio::test]
+async fn a_dropped_notification_leaves_no_writer_records() {
+    let pod = pod();
+    pod.notify(vec![note("k", "likes", None)]).await.unwrap();
+    let each = writer_records(&pod);
+    assert!(each > 0);
+    let items = (0..505)
+        .map(|i| note(&format!("k{i:03}"), "likes", None))
+        .collect();
+    pod.notify(items).await.unwrap();
+    assert_eq!(writer_records(&pod), 500 * each);
+}

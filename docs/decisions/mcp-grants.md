@@ -121,6 +121,16 @@ browser anywhere. The render now hands the call's limit to its proxy, which refu
 other host (redirects, script navigations, frames, scripts, XHR: subresources too), and a navigation of the page off
 the limit fails the render with the refusal (not recorded as the site blocking the pod).
 
+Since then (2026-12-24, security audit): **the notifications collection's text counts as others' too.** This decision
+said notifications count as others', but that held only for the client's `local://` entities: the rows of the
+`notifications` collection were saved with no writer, so a commenter's name and words read as the owner's in an
+export, a stripped preview, and a row an action copied from one. The pod now records the writer `notification` for
+what a source put in one (title, body, picture, target, subject and keys) as it stores it, and a migration marks the
+rows it has; the channel, the times and `read` are the pod's own and stay plain. Every source's notifications are
+marked, the pod's own warnings included, since they quote run titles and rows; a job that needs them names
+`notification` in `keep_from`. Considered: reusing `derived` (a job that keeps the owner's lookups would then also
+read strangers' comments).
+
 Since then (2026-11-27, step 6): Sense is no longer a Claude session but the Foreman's Sense program (its decision
 `sense-program`): code fetches, checks and writes, and a model with no tools reads each stranger's message alone and
 plans needs from trusted facts apart from outside ones. Its grant narrows to the two calls it makes,

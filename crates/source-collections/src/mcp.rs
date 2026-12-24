@@ -2774,7 +2774,7 @@ async fn export(pod: &Pod, args: &Value) -> Result<Value, Value> {
 }
 
 /// Each row value of an export that a filler or a model wrote last, in an
-/// untrusted envelope naming the writer (`filler:<id>`, `model`, `derived`;
+/// untrusted envelope naming the writer (`filler:<id>`, `model`, `derived`, `notification`;
 /// issue #439): the store records who wrote each field
 /// ([`db::note_writes`]), and a computed field is its sources' writer's
 /// ([`db::writer_of`]), so only a person's values stay plain.

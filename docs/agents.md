@@ -234,7 +234,7 @@ and optional text fields `run_id`, `session_id`, `workspace`, `stage` and `diagn
 `apply_change`. A collection linked before an option or field existed gets it on the next pass. Then:
 
 - **Only rows a person queued start runs** (issue #243). Collections records who last wrote each field
-  (`collections_field_writers`: a filler or a model; a person's or Claude's write clears it). A queued row a filler
+  (`collections_field_writers`: a filler, a model or a notification; a person's or Claude's write clears it). A queued row a filler
   made, or whose `status`, `title`, `notes`, `description`, `details`, `workspace`, `model` or `max_runtime_min` a
   filler or a model wrote last, isn't sent: it goes to `failed` with "Not started: the filler … wrote … last; set it
   yourself to start it". Setting those fields yourself (or through Claude) makes it startable. A field is found by

@@ -86,6 +86,9 @@ pub static MIGRATIONS: &[Step] = &[
     // 12: who last wrote each field a filler or a model wrote (issue #243,
     // decision `agents-cap-v3`): a person's write of the field clears it.
     Step::sql("field_writers", FIELD_WRITERS),
+    // 13: the notifications stored before their writer was recorded
+    // (security audit: a stranger's comment counted as the owner's text).
+    Step::sql("notification_writers", NOTIFICATION_WRITERS),
 ];
 
 const COMPUTE_FAILURES: &str = "
@@ -112,6 +115,16 @@ CREATE TABLE collections_field_writers (
 ) WITHOUT ROWID;
 ";
 
+/// The fields of `inbox::OTHERS_FIELDS`, by the ids `notifications` gives
+/// them (a system collection's fields are never renamed or removed).
+const NOTIFICATION_WRITERS: &str = "
+INSERT OR IGNORE INTO collections_field_writers (collection, row_id, field_id, writer, at)
+SELECT r.collection, r.id, v.key, 'notification', r.created_at
+FROM collections_rows r, json_each(r.values_json) v
+WHERE r.collection = 'notifications' AND v.type <> 'null'
+  AND v.key IN ('f1', 'f2', 'f7', 'f8', 'f9', 'f10', 'f11');
+";
+
 /// The writer [`note_writes`] records for a model's computed answer.
 pub const WRITER_MODEL: &str = "model";
 
@@ -126,6 +139,11 @@ pub const WRITER_DERIVED: &str = "derived";
 /// so a row it queued doesn't start an agent run, and text it copied from a
 /// filler's rows doesn't become a person's.
 pub const WRITER_CLAUDE: &str = "claude";
+
+/// The writer of what a source put in a notification (its title, text,
+/// picture and target): often a stranger's words, such as a comment on the
+/// owner's post, so never the owner's (decision `mcp-grants`).
+pub const WRITER_NOTIFICATION: &str = "notification";
 
 /// Who a person-side write (a layout's, an MCP tool's) counts as right now:
 /// [`WRITER_CLAUDE`] inside an MCP call below outward access, else `None`,

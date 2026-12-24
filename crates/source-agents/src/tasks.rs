@@ -327,6 +327,7 @@ fn untrusted_origin(def: &model::Definition, t: &Task) -> Option<String> {
         None if w == cdb::WRITER_CLAUDE => {
             "Claude (through a connection without outward access)".to_owned()
         }
+        None if w == cdb::WRITER_NOTIFICATION => "a notification".to_owned(),
         None => "a model".to_owned(),
     };
     if let Some(f) = &t.filler {
