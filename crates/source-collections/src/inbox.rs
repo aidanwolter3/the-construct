@@ -37,6 +37,20 @@ pub const CHANNELS: &str = "notification_channels";
 /// The core layout the system collections are recorded under.
 const APP: &str = "inbox";
 
+/// The `notifications` fields a source fills, whose text is often someone
+/// else's (a commenter's name and words): recorded as written by
+/// [`db::WRITER_NOTIFICATION`], never as the owner's. The rest is the pod's
+/// own (channels, times, whether it is read).
+const OTHERS_FIELDS: &[&str] = &[
+    "title",
+    "body",
+    "target_uri",
+    "image_url",
+    "group_key",
+    "subject",
+    "dedupe_key",
+];
+
 /// Whether `collection` is one of these (they don't count against the
 /// pod's caps).
 pub fn is_inbox(collection: &str) -> bool {
@@ -401,7 +415,7 @@ fn take_over(
         if n.read {
             write.insert("read_at".into(), datetime(arrived, &tz));
         }
-        create(tx, notifications, &write, arrived, None)?;
+        create_notification(tx, notifications, &write, arrived, None)?;
     }
     tx.execute("DELETE FROM notifications", [])?;
     Ok(())
@@ -471,6 +485,24 @@ fn create(
     };
     let _ = crate::compute::after_write(tx, def, None, &mut row, write, None, now, caps)?;
     db::insert_row(tx, &def.name, &row)?;
+    Ok(row)
+}
+
+/// [`create`] a notification, recording who its text is from
+/// ([`OTHERS_FIELDS`]).
+fn create_notification(
+    tx: &Connection,
+    def: &Definition,
+    write: &Map<String, Value>,
+    now: i64,
+    caps: Option<Caps>,
+) -> rusqlite::Result<Row> {
+    let row = create(tx, def, write, now, caps)?;
+    for f in OTHERS_FIELDS.iter().filter_map(|n| def.field(n)) {
+        if row.values.get(&f.id).is_some_and(|v| !v.is_null()) {
+            db::note_field_writer(tx, &def.name, &row.id, &f.id, db::WRITER_NOTIFICATION, now)?;
+        }
+    }
     Ok(row)
 }
 
@@ -867,7 +899,7 @@ impl NotificationStore for InboxStore {
                 if item.quiet {
                     write.insert("read_at".into(), datetime(now, &tz));
                 }
-                let row = create(tx, defn, &write, now, Some(caps))?;
+                let row = create_notification(tx, defn, &write, now, Some(caps))?;
                 out.push((to_notification(defn, &row), item.quiet));
             }
             Ok(out)

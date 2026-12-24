@@ -252,6 +252,10 @@ fn keep(tx: &Connection, out: &Followed, now: i64) -> rusqlite::Result<()> {
                     "DELETE FROM collections_rows WHERE collection = ?1 AND id = ?2",
                     rusqlite::params![collection, r.id],
                 )?;
+                tx.execute(
+                    "DELETE FROM collections_field_writers WHERE collection = ?1 AND row_id = ?2",
+                    rusqlite::params![collection, r.id],
+                )?;
             }
         }
     }
