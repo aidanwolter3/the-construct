@@ -198,3 +198,10 @@ acting outward, or a picture that sends pod data to a new site, that `update_lay
 staging now runs the same check (`construct::write::no_new_outward`) over everything the group moves, before the
 rollback, and refuses the group. Considered: checking at Apply instead (the pod would refuse the owner's own tap, and
 a group doesn't say who staged it). Groups staged before this stay as they are.
+
+Since then too (2026-12-24, security audit): the renderer no longer expands the bindings a bound value holds
+(`Ctx::text_with` reads the expression as written once, and draws each value as it is). A stranger's display name, a
+page's text or a preview's injected entity could name another entity of the drawing and have it drawn or sent in a
+picture's address, or name its own field, which never ended: the app hung, and on the pod a drawing kept its turn
+until a restart. The row check still counts a value with a `${…}` as an address, since installed clients expand it
+until they are updated.

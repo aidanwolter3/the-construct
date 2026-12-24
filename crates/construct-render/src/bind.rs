@@ -110,19 +110,37 @@ impl<'a> Ctx<'a> {
                 .map(|v| draw(&v))
                 .unwrap_or_default();
         }
-        let mut s = self.tokens(expr, draw);
-        while let Some(start) = s.find("${") {
-            let Some(len) = s[start..].find('}') else {
+        // One pass over the expression as written: a bound value is drawn as
+        // it is, never read for bindings again. Others write values (a
+        // commenter's name, a page's text): one naming its own field would
+        // never end, and one naming another entity would draw that.
+        let mut out = String::with_capacity(expr.len());
+        let mut rest = expr;
+        while let Some(start) = rest.find("${") {
+            let Some(len) = rest[start..].find('}') else {
                 break;
             };
-            let inner = &s[start + 2..start + len];
-            let value = match inner.split_once('#') {
-                Some((uri, f)) => self.field(uri, f).map(|v| draw(&v)).unwrap_or_default(),
-                None => String::new(),
+            out.push_str(&self.tokens(&rest[..start], draw));
+            let inner = &rest[start + 2..start + len];
+            // The URI may hold tokens (`${collections://c/$item.id#name}`),
+            // or a token may be the whole `<uri>#<field>`.
+            let (uri, f) = match inner.split_once('#') {
+                Some((uri, f)) => (self.tokens(uri, draw), self.tokens(f, draw)),
+                None => {
+                    let whole = self.tokens(inner, draw);
+                    match whole.split_once('#') {
+                        Some((uri, f)) => (uri.to_owned(), f.to_owned()),
+                        None => (String::new(), String::new()),
+                    }
+                }
             };
-            s.replace_range(start..start + len + 1, &value);
+            if let Some(v) = self.field(&uri, &f) {
+                out.push_str(&draw(&v));
+            }
+            rest = &rest[start + len + 1..];
         }
-        s
+        out.push_str(&self.tokens(rest, draw));
+        out
     }
 
     /// `$item.`, `$form.` and `$route.` tokens replaced.
@@ -344,6 +362,56 @@ mod tests {
             ""
         );
         assert_eq!(ctx.text("${collections://ingredients/r2#name}"), "");
+    }
+
+    /// What a bound value holds is drawn as text: a value naming itself, or
+    /// two naming each other, ends, and none reads another entity.
+    #[test]
+    fn a_bound_value_is_never_read_for_bindings() {
+        let me = "${demo://people/1#name}";
+        let mut entities = BTreeMap::new();
+        for (uri, name) in [
+            ("demo://people/1", me),
+            ("demo://people/2", "${demo://people/3#name}"),
+            ("demo://people/3", "${demo://people/2#name} $item.secret"),
+            ("demo://notes/1", "private"),
+        ] {
+            entities.insert(uri.to_owned(), record(json!({ "name": name })));
+        }
+        let form = BTreeMap::from([("q".to_owned(), "${demo://notes/1#name}".to_owned())]);
+        let (route, queries) = (BTreeMap::new(), BTreeMap::new());
+        let theme = Theme::new(false, &entities);
+        let item = record(json!({"author": me, "note": "${demo://notes/1#name}",
+            "id": "1", "at": "demo://notes/1#name", "secret": "hidden"}));
+        let ctx = Ctx {
+            entities: &entities,
+            queries: &queries,
+            form: &form,
+            route: &route,
+            theme: &theme,
+            item: None,
+            item_uri: None,
+            reads: None,
+        }
+        .with_item("demo://x/1", &item);
+        assert_eq!(ctx.text(&format!("Hi {me}!")), format!("Hi {me}!"));
+        assert_eq!(
+            ctx.text("${demo://people/2#name}"),
+            "${demo://people/3#name}"
+        );
+        assert_eq!(
+            ctx.text("${demo://people/3#name}"),
+            "${demo://people/2#name} $item.secret"
+        );
+        assert_eq!(ctx.text("By $item.author"), format!("By {me}"));
+        assert_eq!(
+            ctx.text("https://pics.example/p.png?d=$item.note&q=$form.q"),
+            "https://pics.example/p.png?d=${demo://notes/1#name}&q=${demo://notes/1#name}"
+        );
+        // What the layout itself wrote is still bound, tokens inside too.
+        assert_eq!(ctx.text("${demo://notes/$item.id#name}."), "private.");
+        assert_eq!(ctx.text("${$item.at}."), "private.");
+        assert_eq!(ctx.text("open ${demo $item.id"), "open ${demo 1");
     }
 
     #[test]
