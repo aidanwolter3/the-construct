@@ -1,0 +1,144 @@
+{
+  "note": "Padding: padding_h and padding_v (11 and 12 by default, left out while 0), so a roomier or tighter row of a list is a grouped row too",
+  "component": {
+    "doc": "A row of a grouped list with content of your own: on the card colour, padded padding_h across (11 dp by default) and padding_v down (12 dp) like core:item_row, its children on one centred row, spacing apart. For a title with a muted line, a leading icon and a › use core:item_row, and for a row that ends in a › core:chevron_row; this is for anything else (a name and a pill, a check beside a to-do, a swatch and its name). Use it as a core://List's item_template inside core:grouped_list, wrapped in core://Tappable to open something, and give every row of one list the same padding_h so they line up.",
+    "params": [
+      {
+        "name": "spacing",
+        "type": "number",
+        "default": 12,
+        "doc": "Space between the children in dp."
+      },
+      {
+        "name": "background",
+        "type": "text",
+        "default": "${local://theme#card}",
+        "doc": "What it draws on (a highlight for a selected row)."
+      },
+      {
+        "name": "padding_h",
+        "type": "number",
+        "default": 11,
+        "doc": "Space at the row's start and end in dp; left out while 0."
+      },
+      {
+        "name": "padding_v",
+        "type": "number",
+        "default": 12,
+        "doc": "Space above and below the row in dp; left out while 0 (10 for a shorter row, such as a finished to-do)."
+      }
+    ],
+    "children": true,
+    "template": {
+      "type": "core://Box",
+      "background": "$arg.background",
+      "content": {
+        "type": "core://Row",
+        "align": "Center",
+        "spacing_dp": "$arg.spacing",
+        "padding_h_dp": {
+          "type": "core://IfArg",
+          "arg": "padding_h",
+          "then": "$arg.padding_h"
+        },
+        "padding_v_dp": {
+          "type": "core://IfArg",
+          "arg": "padding_v",
+          "then": "$arg.padding_v"
+        },
+        "children": [
+          {
+            "type": "core://Children"
+          }
+        ]
+      }
+    },
+    "examples": [
+      {
+        "args": {
+          "spacing": 14
+        },
+        "children": [
+          {
+            "type": "core://Text",
+            "value_expr": "Olive oil",
+            "style": "Label"
+          },
+          {
+            "type": "core://Spacer"
+          },
+          {
+            "type": "core://Use",
+            "component": "core:pill",
+            "args": {
+              "text": "Staple"
+            }
+          }
+        ],
+        "note": "a name with a pill at the end"
+      },
+      {
+        "args": {},
+        "children": [
+          {
+            "type": "core://Box",
+            "fill": true,
+            "align": "Start",
+            "content": {
+              "type": "core://Use",
+              "component": "core:title_meta",
+              "args": {
+                "title": "Harbour Lights Festival",
+                "meta": "Sat 14 Jun, Pier Square"
+              }
+            }
+          },
+          {
+            "type": "core://Box",
+            "content_color": "${local://theme#muted_text}",
+            "content": {
+              "type": "core://Text",
+              "value_expr": "›",
+              "style": "Title"
+            }
+          }
+        ],
+        "note": "an event's details filling the row, then a ›"
+      },
+      {
+        "args": {
+          "padding_h": 14,
+          "padding_v": 10
+        },
+        "children": [
+          {
+            "type": "core://Use",
+            "component": "core:check_circle",
+            "args": {
+              "done": true
+            }
+          },
+          {
+            "type": "core://Box",
+            "fill": true,
+            "content_color": "${local://theme#muted_text}",
+            "content": {
+              "type": "core://Text",
+              "value_expr": "Water the ferns",
+              "style": "Label",
+              "strike": true
+            }
+          },
+          {
+            "type": "core://Use",
+            "component": "core:muted_text",
+            "args": {
+              "text": "9 AM"
+            }
+          }
+        ],
+        "note": "a finished to-do: a shorter row, with more room at its ends"
+      }
+    ]
+  }
+}

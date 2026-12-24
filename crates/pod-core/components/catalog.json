@@ -93,7 +93,7 @@
   },
   "grouped_row": {
     "category": "row",
-    "use_when": "A row of a grouped list whose content is your own (a name and a pill, details and a ›) on the card colour, padded like @core/item_row."
+    "use_when": "A row of a grouped list whose content is your own (a name and a pill, a check beside a to-do, details and a ›) on the card colour, padded like @core/item_row or as you say."
   },
   "hairline": {
     "category": "primitive",
