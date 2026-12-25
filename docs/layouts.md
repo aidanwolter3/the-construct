@@ -262,6 +262,8 @@ written) and `expanded_chars` (as clients get it); `get_layout` gives `chars`.
   (`pointer` with `outline` outlines it). The paths are those `update_layout`'s `json_patch` takes, so an edit of
   one branch of home reads and writes only that branch: `{"op": "replace", "path": "<pointer>/children/0/value_expr",
   ...}` with `base_version`. With `expanded: true` they address the expanded tree instead (to read, not to patch).
+  A patch has at most 1,000 operations, copies at most 1 MiB and nests at most 96 levels on the way; past that it answers
+  `invalid_patch` and nothing changes.
 - **Previews and walks** answer in parts too: `render_layout_preview {within: <node id>}` (ids are paths: a container's path, above its nodes' ids, works too) lists only that node and
   what is inside it, and `walk_journey {brief: true}` only the failing step.
 - **Budgets.** A layout over 15,000 characters as written, or with one node's subtree over 5,000, is still written,

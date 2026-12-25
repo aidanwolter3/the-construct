@@ -1505,9 +1505,8 @@ fn walk_mut<'a>(doc: &'a mut Value, tokens: &[String]) -> Result<&'a mut Value, 
     Ok(cur)
 }
 
-fn get_at(doc: &Value, pointer: &str) -> Result<Value, String> {
+fn at<'a>(doc: &'a Value, pointer: &str) -> Result<&'a Value, String> {
     doc.pointer(pointer)
-        .cloned()
         .ok_or_else(|| format!("nothing at '{pointer}'"))
 }
 
@@ -1565,11 +1564,57 @@ fn add_at(doc: &mut Value, pointer: &str, value: Value, replace: bool) -> Result
     }
 }
 
-/// Apply an RFC 6902 patch to `doc` (all or nothing).
+/// The most operations in one JSON Patch.
+const MAX_PATCH_OPS: usize = 1000;
+/// The most a patch's `copy` operations may add, as JSON: copying the
+/// document into itself doubles it each time, far past what the layout's
+/// own size limit, checked once the patch is applied, ever sees.
+const MAX_PATCH_COPIED: usize = 4 * crate::validate::MAX_LAYOUT_BYTES;
+/// The deepest an operation may put a value. Above a layout's own limit,
+/// since a later operation may lift it out again.
+const MAX_PATCH_DEPTH: usize = 2 * crate::validate::MAX_LAYOUT_DEPTH;
+
+/// About how many bytes `v` is as JSON; `None` when it
+/// nests deeper than `depth` levels.
+fn json_weight(v: &Value, depth: usize) -> Option<usize> {
+    let below = || depth.checked_sub(1);
+    match v {
+        Value::Array(a) => {
+            let d = below()?;
+            a.iter()
+                .try_fold(2, |n, x| Some(n + 1 + json_weight(x, d)?))
+        }
+        Value::Object(o) => {
+            let d = below()?;
+            o.iter()
+                .try_fold(2, |n, (k, x)| Some(n + k.len() + 4 + json_weight(x, d)?))
+        }
+        Value::String(s) => Some(s.len() + 2),
+        _ => Some(8),
+    }
+}
+
+/// Apply an RFC 6902 patch to `doc` (all or nothing), within
+/// [`MAX_PATCH_OPS`], [`MAX_PATCH_COPIED`] and [`MAX_PATCH_DEPTH`]: each
+/// operation is checked before it copies or nests anything.
 pub fn apply_patch(doc: &mut Value, patch: &Value) -> Result<(), String> {
     let ops = patch
         .as_array()
         .ok_or("a JSON Patch is an array of operations")?;
+    if ops.len() > MAX_PATCH_OPS {
+        return Err(format!(
+            "{} operations (max {MAX_PATCH_OPS}): write the whole layout instead",
+            ops.len()
+        ));
+    }
+    // What `v` weighs put at `path`, unless it would nest too deep there.
+    let weigh = |v: &Value, path: &str| {
+        MAX_PATCH_DEPTH
+            .checked_sub(path.matches('/').count())
+            .and_then(|left| json_weight(v, left))
+            .ok_or_else(|| format!("nests deeper than {MAX_PATCH_DEPTH} levels at '{path}'"))
+    };
+    let mut copied = 0;
     let mut work = doc.clone();
     for (n, op) in ops.iter().enumerate() {
         let fail = |e: String| format!("operation {n}: {e}");
@@ -1577,6 +1622,9 @@ pub fn apply_patch(doc: &mut Value, patch: &Value) -> Result<(), String> {
         let path = op["path"]
             .as_str()
             .ok_or_else(|| fail("\"path\" is required".into()))?;
+        if matches!(kind, "add" | "replace") {
+            weigh(&op["value"], path).map_err(fail)?;
+        }
         match kind {
             "add" => add_at(&mut work, path, op["value"].clone(), false).map_err(fail)?,
             "replace" => add_at(&mut work, path, op["value"].clone(), true).map_err(fail)?,
@@ -1587,15 +1635,23 @@ pub fn apply_patch(doc: &mut Value, patch: &Value) -> Result<(), String> {
                 let from = op["from"]
                     .as_str()
                     .ok_or_else(|| fail("\"from\" is required".into()))?;
+                let source = at(&work, from).map_err(fail)?;
+                let weight = weigh(source, path).map_err(fail)?;
                 let v = if kind == "move" {
                     remove_at(&mut work, from).map_err(fail)?
                 } else {
-                    get_at(&work, from).map_err(fail)?
+                    copied += weight;
+                    if copied > MAX_PATCH_COPIED {
+                        return Err(fail(format!(
+                            "the patch copies more than {MAX_PATCH_COPIED} bytes"
+                        )));
+                    }
+                    source.clone()
                 };
                 add_at(&mut work, path, v, false).map_err(fail)?;
             }
             "test" => {
-                if get_at(&work, path).map_err(fail)? != op["value"] {
+                if *at(&work, path).map_err(fail)? != op["value"] {
                     return Err(fail(format!("test failed at '{path}'")));
                 }
             }
@@ -1930,6 +1986,52 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    /// Copying the document into itself doubles it, and moving it under
+    /// itself nests it: a patch of a few bytes must not fill the memory or
+    /// the stack.
+    #[test]
+    fn a_json_patch_cant_blow_the_document_up() {
+        let start = json!({"text": "x".repeat(100), "a": {}});
+        let refused = |ops: Vec<Value>| {
+            let mut doc = start.clone();
+            let err = apply_patch(&mut doc, &Value::Array(ops)).unwrap_err();
+            assert_eq!(doc, start, "all or nothing");
+            err
+        };
+        // Doubling; 24 of them would hold over 1 GB.
+        let err = refused(
+            (0..24)
+                .map(|i| json!({"op": "copy", "from": "", "path": format!("/c{i}")}))
+                .collect(),
+        );
+        assert!(err.contains("copies more than"), "{err}");
+        // Nesting one level deeper with each pair of moves.
+        let mut ops = Vec::new();
+        for _ in 0..MAX_PATCH_DEPTH {
+            ops.push(json!({"op": "add", "path": "/b", "value": {}}));
+            ops.push(json!({"op": "move", "from": "/a", "path": "/b/n"}));
+            ops.push(json!({"op": "move", "from": "/b", "path": "/a"}));
+        }
+        let err = refused(ops);
+        assert!(err.contains("nests deeper"), "{err}");
+        let deep = "/a".repeat(MAX_PATCH_DEPTH + 1);
+        let err = refused(vec![json!({"op": "add", "path": deep, "value": 1})]);
+        assert!(err.contains("nests deeper"), "{err}");
+        // Too many operations.
+        let err = refused(vec![
+            json!({"op": "test", "path": "/a", "value": {}});
+            MAX_PATCH_OPS + 1
+        ]);
+        assert!(err.contains("operations"), "{err}");
+        // A piece copied many times is fine.
+        let mut doc = json!({"list": [], "piece": {"text": "x".repeat(1000)}});
+        let ops: Vec<Value> = (0..200)
+            .map(|_| json!({"op": "copy", "from": "/piece", "path": "/list/-"}))
+            .collect();
+        apply_patch(&mut doc, &Value::Array(ops)).unwrap();
+        assert_eq!(doc["list"].as_array().unwrap().len(), 200);
     }
 
     #[test]
