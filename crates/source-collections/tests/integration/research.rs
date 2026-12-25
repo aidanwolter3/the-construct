@@ -366,7 +366,8 @@ async fn fillers_started_together_share_the_pods_daily_cap() {
         "fillers": [{"kind": "agent", "title": "Pick",
             "prompt": "Pick the best place to buy this item.",
             "fields": ["store", "url", "price"], "key": "url", "fills_per_day": 3,
-            "for_each": {"collection": "items", "link": "item"}}]}),
+            "for_each": {"collection": "items", "link": "item",
+                "where": [{"field": "done", "equals": true, "not": true}]}}]}),
     )
     .await;
     settle(&pod, "picks").await;

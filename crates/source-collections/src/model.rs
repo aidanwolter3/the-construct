@@ -29,8 +29,8 @@ pub const MAX_PROMPT_CHARS: usize = 500;
 pub const MAX_SOURCES: usize = 4;
 /// Most kinds in a `compute` list (tried in order).
 pub const MAX_COMPUTES: usize = 4;
-/// Most conditions of a `count`'s `where`.
-pub const MAX_CONDITIONS: usize = 8;
+/// Most conditions of a `where` or `keep`.
+pub const MAX_CONDITIONS: usize = 10;
 /// Most fields a collection is ordered by.
 pub const MAX_ORDER_KEYS: usize = 4;
 
@@ -281,13 +281,17 @@ impl RollupOp {
     }
 }
 
-/// A `count` condition: field `field` (an id of the counted collection),
-/// as text, equals `equals`, as a layout's `where` compares (a bool reads
-/// "true" or "false", a number its digits, an empty field its default).
+/// A `where` condition on a collection's rows (a view, a count or rollup, a
+/// filler's `for_each` and `keep`, a calendar feed): field `field` (an id),
+/// as text, equals `equals`, or with `not` doesn't, as a layout's `where`
+/// compares (a bool reads "true" or "false", a number its digits, an empty
+/// field its default). [`parse_conditions`] reads them all.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Condition {
     pub field: String,
     pub equals: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub not: bool,
 }
 
 impl Condition {
@@ -303,8 +307,93 @@ impl Condition {
             Value::String(s) => s,
             other => other.to_string(),
         };
-        text == self.equals
+        (text == self.equals) != self.not
     }
+}
+
+/// Conditions as a spec takes them, `[{field, equals, not?}]`, each field
+/// named by `name`.
+pub fn conditions_json(c: &[Condition], name: &dyn Fn(&str) -> String) -> Value {
+    c.iter()
+        .map(|c| {
+            let mut v = json!({ "field": name(&c.field), "equals": c.equals });
+            if c.not {
+                v["not"] = json!(true);
+            }
+            v
+        })
+        .collect()
+}
+
+/// What is wrong with a `where`: the JSON pointer inside it ("", "/0/equals")
+/// and why.
+#[derive(Debug)]
+pub struct BadCondition {
+    pub at: String,
+    pub why: String,
+}
+
+/// The conditions of a spec's `where` (or `keep`): `{field, equals, not?}`
+/// or a list of at most `max`, each field's id (or name) by `field`.
+pub fn parse_conditions(
+    v: Option<&Value>,
+    max: usize,
+    field: &dyn Fn(&str) -> Result<String, String>,
+) -> Result<Vec<Condition>, BadCondition> {
+    let bad = |at: String, why: String| BadCondition { at, why };
+    let items: &[Value] = match v {
+        None | Some(Value::Null) => return Ok(Vec::new()),
+        Some(Value::Array(a)) => a,
+        Some(one @ Value::Object(_)) => std::slice::from_ref(one),
+        Some(_) => {
+            return Err(bad(
+                String::new(),
+                "is {field, equals, not?} or a list of them".into(),
+            ));
+        }
+    };
+    if items.len() > max {
+        return Err(bad(String::new(), format!("has at most {max} conditions")));
+    }
+    items
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            let n = c["field"].as_str().unwrap_or("").trim();
+            if n.is_empty() {
+                return Err(bad(
+                    format!("/{i}/field"),
+                    "each condition names a field".into(),
+                ));
+            }
+            let id = field(n).map_err(|why| bad(format!("/{i}/field"), why))?;
+            let equals = match &c["equals"] {
+                Value::String(s) => s.clone(),
+                v @ (Value::Bool(_) | Value::Number(_)) => v.to_string(),
+                _ => {
+                    return Err(bad(
+                        format!("/{i}/equals"),
+                        format!("'{n}' needs equals (text, true, false or a number)"),
+                    ));
+                }
+            };
+            let not = match &c["not"] {
+                Value::Null => false,
+                Value::Bool(b) => *b,
+                _ => {
+                    return Err(bad(
+                        format!("/{i}/not"),
+                        format!("'{n}': not is true or false"),
+                    ));
+                }
+            };
+            Ok(Condition {
+                field: id,
+                equals,
+                not,
+            })
+        })
+        .collect()
 }
 
 impl Compute {
@@ -681,12 +770,7 @@ impl Definition {
                     v["field"] = json!(other(f));
                 }
                 if !conditions.is_empty() {
-                    v["where"] = Value::Array(
-                        conditions
-                            .iter()
-                            .map(|c| json!({ "field": other(&c.field), "equals": c.equals }))
-                            .collect(),
-                    );
+                    v["where"] = conditions_json(conditions, &other);
                 }
                 v
             }
@@ -725,12 +809,7 @@ impl Definition {
                 let mut v = json!({ "kind": "count", "from": self.name_of(from),
                     "collection": collection, "key": other(key) });
                 if !conditions.is_empty() {
-                    v["where"] = Value::Array(
-                        conditions
-                            .iter()
-                            .map(|c| json!({ "field": other(&c.field), "equals": c.equals }))
-                            .collect(),
-                    );
+                    v["where"] = conditions_json(conditions, &other);
                 }
                 v
             }
@@ -1284,7 +1363,7 @@ fn parse_compute(
                 })
             };
             let key = other_id("key", arg("key")?)?;
-            let conditions = parse_conditions(name, o.get("where"), &other_id)?;
+            let conditions = compute_conditions(name, o.get("where"), &other_id)?;
             Ok(Compute::Count {
                 from,
                 collection,
@@ -1351,7 +1430,7 @@ fn parse_compute(
                 }
                 _ => {}
             }
-            let conditions = parse_conditions(name, o.get("where"), &other_id)?;
+            let conditions = compute_conditions(name, o.get("where"), &other_id)?;
             Ok(Compute::Rollup {
                 collection,
                 via,
@@ -1364,56 +1443,21 @@ fn parse_compute(
     }
 }
 
-/// A compute's `where`: `{field, equals}` or a list of them (`field_id`
-/// resolves a name of the collection it reads).
-fn parse_conditions(
+/// A compute's `where` (`field_id` resolves a name of the collection it
+/// reads).
+fn compute_conditions(
     name: &str,
     v: Option<&Value>,
     field_id: &dyn Fn(&str, &str) -> Result<String, String>,
 ) -> Result<Vec<Condition>, String> {
-    let items: Vec<&Value> = match v {
-        None | Some(Value::Null) => Vec::new(),
-        Some(Value::Array(a)) => a.iter().collect(),
-        Some(one @ Value::Object(_)) => vec![one],
-        Some(_) => {
-            return Err(format!(
-                "field '{name}': compute.where is {{field, equals}} or a list of them"
-            ));
-        }
-    };
-    if items.len() > MAX_CONDITIONS {
+    let out = parse_conditions(v, MAX_CONDITIONS, &|n| field_id("where", n))
+        .map_err(|e| format!("field '{name}': compute.where: {}", e.why))?;
+    if out.iter().any(|c| c.equals.trim().is_empty()) {
         return Err(format!(
-            "field '{name}': compute.where has at most {MAX_CONDITIONS} conditions"
+            "field '{name}': compute.where: equals is not blank"
         ));
     }
-    let mut conditions = Vec::new();
-    for c in items {
-        let field = c
-            .get("field")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| format!("field '{name}': each compute.where condition names a field"))?;
-        let equals = match c.get("equals") {
-            Some(Value::String(s)) => s.clone(),
-            Some(v @ (Value::Bool(_) | Value::Number(_))) => v.to_string(),
-            _ => {
-                return Err(format!(
-                    "field '{name}': compute.where '{field}' needs equals (text, true, false or a number)"
-                ));
-            }
-        };
-        if equals.trim().is_empty() {
-            return Err(format!(
-                "field '{name}': compute.where '{field}': equals is not blank (a blank condition would match every row)"
-            ));
-        }
-        conditions.push(Condition {
-            field: field_id("where", field)?,
-            equals,
-        });
-    }
-    Ok(conditions)
+    Ok(out)
 }
 
 /// Check the lookups and counts of `def` against the collections they read

@@ -356,7 +356,7 @@ never writes code: it declares typed fields (`text`, `number`, `bool`, `date`, `
   retrying or gave up, and `recompute_field` starts again). With `[lookup (learn: true), model]` the model is asked
   only when no rule matches, and its answers and hand edits become rules; a learning lookup naming a collection that
   doesn't exist makes it (its `key` text, its `value` of the field's type). `{kind: "count", from, collection, key,
-  where?: [{field, equals}]}` (a number field's only kind) is the number of live rows of `collection` whose `key`
+  where?: [{field, equals, not?}]}` (a number field's only kind) is the number of live rows of `collection` whose `key`
   equals this row's `from` (ignoring case and spacing; a `datetime` key by the day it falls on, its stored wall
   clock, so a date counts the events that start on it) and that match every condition (the field's value as text,
   as a layout `where` compares: `"true"`, `"false"`, a number or text). Lookups and counts are **live**: when rows
@@ -376,7 +376,9 @@ never writes code: it declares typed fields (`text`, `number`, `bool`, `date`, `
   derived lists served beside the whole list, each as `collection:<c>:view:<name>` (bind a `core://List`'s
   `query_key` to it; `$item.<field>` is checked as for the whole list, and a layout naming a view that doesn't
   exist is refused with the ones that do). A view is `{name, where?, date?, order_by?, descending?, limit?}`:
-  every `where` `{field, equals}` must match (as text, as a layout `where` compares), `date: {field, from_days?,
+  every `where` `{field, equals, not?}` must match (as text, as a layout `where` compares; `not: true` keeps the rows
+  whose field doesn't equal it, and means the same in every `where` and `keep` of a collection: decision
+  [`collection-where-not`](decisions/collection-where-not.md)), `date: {field, from_days?,
   to_days?}` keeps rows whose date or datetime falls that many days from today in the pod's time zone (0 today,
   1..7 next week, negative the past; a datetime by its local date; empty dates never match), `order_by` (else the
   collection's order) sorts, and `limit` (1–200) keeps the first rows. E.g. the next three: `{name: "upcoming",
@@ -552,7 +554,7 @@ so change a site with `set_filler` and its id rather than removing and adding it
   is researched again when its text or the context changes (`refresh: once`, the default) or on every fill
   (`every`: also once `every_minutes` have passed since its research, e.g. 10080 for a weekly re-check, so a write
   to one row doesn't research the others again); a write to the other collection starts a fill 20 s later.
-  A row that is deleted takes its answers with it. `keep: [{field, equals}]` (any filler that adds and removes
+  A row that is deleted takes its answers with it. `keep: [{field, equals, not?}]` (any filler that adds and removes
   rows) keeps rows someone marked, an option put in the bag, when a refill leaves them out. A link in a value
   Claude wrote below `outward` access (the row's or a `context` row's) reaches the request as text, but the
   research can't fetch it (and without the `web_search` jack, a request holding one has no `web_fetch`): reaching

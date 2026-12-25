@@ -44,7 +44,7 @@ pub const MAX_ACTIONS: usize = 10;
 /// Most parameters of an action.
 pub const MAX_PARAMS: usize = 8;
 /// Most conditions of a `where` or `reset_when`.
-pub const MAX_CONDITIONS: usize = 8;
+pub const MAX_CONDITIONS: usize = model::MAX_CONDITIONS;
 /// Longest path through refs (`$row.a.b.c`).
 pub const MAX_PATH: usize = 4;
 
@@ -61,7 +61,8 @@ pub enum Expr {
     Parent(Vec<String>),
 }
 
-/// A condition: field `field` (an id) equals `equals`, or is (not) empty.
+/// A condition: field `field` (an id) equals `equals` (or with `not`
+/// doesn't), or is (not) empty.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Cond {
     pub field: String,
@@ -69,6 +70,8 @@ pub struct Cond {
     pub equals: Option<Expr>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub empty: Option<bool>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub not: bool,
 }
 
 /// A field (id) set to a value.
@@ -291,7 +294,7 @@ impl Ctx<'_> {
             Some(o @ Value::Object(_)) => vec![o],
             Some(_) => {
                 return Err(format!(
-                    "{what} is {{field, equals}} or {{field, empty}}, or a list of them"
+                    "{what} is {{field, equals, not?}} or {{field, empty}}, or a list of them"
                 ));
             }
         };
@@ -319,10 +322,21 @@ impl Ctx<'_> {
                         "{what}: a condition on '{n}' has equals or empty (one of them)"
                     ));
                 }
+                let not = match &c["not"] {
+                    Value::Null => false,
+                    Value::Bool(_) if empty.is_some() => {
+                        return Err(format!(
+                            "{what}: not goes with equals; for empty say true or false"
+                        ));
+                    }
+                    Value::Bool(b) => *b,
+                    _ => return Err(format!("{what}: not is true or false")),
+                };
                 Ok(Cond {
                     field: f.id.clone(),
                     equals,
                     empty,
+                    not,
                 })
             })
             .collect()
@@ -842,6 +856,9 @@ pub fn describe(def: &Definition, a: &Action, defs: &Defs) -> Value {
                     if let Some(b) = c.empty {
                         v["empty"] = json!(b);
                     }
+                    if c.not {
+                        v["not"] = json!(true);
+                    }
                     v
                 })
                 .collect(),
@@ -1249,7 +1266,9 @@ fn matches(
                     Some(s) => run.eval(e, params, s, None)?,
                     None => run.eval(e, params, (on, row), None)?,
                 };
-                k.is_some() && k == key_of(&want)
+                // An empty value (an optional parameter left out) matches no
+                // row, with `not` too: a delete must not take them all.
+                key_of(&want).is_some_and(|w| (k.as_ref() == Some(&w)) != c.not)
             }
             (None, None) => true,
         };

@@ -1290,6 +1290,66 @@ async fn a_delete_action_clears_the_matching_rows_in_one_undoable_edit() {
     assert_eq!(r["deleted"], 2, "{r}");
     assert_eq!(names().await, ["Pears", "Leeks"]);
     assert_eq!(items(dairy.clone()).await, json!(0));
+
+    // `not` keeps the matching rows and takes the others.
+    let rest = json!({"collection": "groceries",
+        "where": [{"field": "done", "equals": true, "not": true}]});
+    ok(
+        &pod,
+        "apply_change",
+        set(json!({"name": "clear_rest", "source": rest, "delete": true})),
+    )
+    .await;
+    let d = ok(
+        &pod,
+        "describe_collection",
+        json!({"collection": "groceries"}),
+    )
+    .await;
+    assert_eq!(d["definition"]["actions"][2]["source"], rest, "{d}");
+    let r = ok(
+        &pod,
+        "run_action",
+        json!({"collection": "groceries", "action": "clear_rest"}),
+    )
+    .await;
+    assert_eq!(r["deleted"], 1, "{r}");
+    assert_eq!(names().await, ["Pears"]);
+    // A parameter left out matches nothing, with `not` too.
+    ok(
+        &pod,
+        "apply_change",
+        set(json!({"name": "clear_others", "delete": true,
+            "params": [{"name": "keep", "type": "text", "optional": true}],
+            "source": {"collection": "groceries",
+                "where": [{"field": "name", "equals": "$param.keep", "not": true}]}})),
+    )
+    .await;
+    for (params, deleted) in [(json!({}), 0), (json!({"keep": "Leeks"}), 1)] {
+        let r = ok(
+            &pod,
+            "run_action",
+            json!({"collection": "groceries", "action": "clear_others", "params": params}),
+        )
+        .await;
+        assert_eq!(r["deleted"], deleted, "{r}");
+    }
+    let v = refused(
+        &pod,
+        "apply_change",
+        set(
+            json!({"name": "bad", "delete": true, "source": {"collection": "groceries",
+            "where": [{"field": "aisle", "empty": true, "not": true}]}}),
+        ),
+    )
+    .await;
+    assert!(
+        v["detail"]
+            .as_str()
+            .unwrap_or("")
+            .contains("not goes with equals"),
+        "{v}"
+    );
 }
 
 #[tokio::test]
@@ -1377,4 +1437,66 @@ async fn an_update_action_keeps_to_the_storage_quota() {
         notes.iter().all(|n| n["body"] == "b"),
         "nothing was written: {notes:?}"
     );
+}
+
+/// A count's and a rollup's `where` with `not` count the other rows, live,
+/// and are described as they were given (decision `collection-where-not`).
+#[tokio::test]
+async fn a_count_and_a_rollup_with_not_follow_the_other_rows() {
+    let pod = pod();
+    ok(
+        &pod,
+        "define_collection",
+        json!({"name": "trips", "fields": [{"name": "name", "type": "text", "unique": true}]}),
+    )
+    .await;
+    ok(
+        &pod,
+        "define_collection",
+        json!({"name": "packing", "fields": [
+            {"name": "name", "type": "text"},
+            {"name": "trip", "type": "ref", "collection": "trips"},
+            {"name": "trip_name", "type": "text", "optional": true},
+            {"name": "state", "type": "text", "optional": true}]}),
+    )
+    .await;
+    let open = json!([{"field": "state", "equals": "packed", "not": true}]);
+    ok(
+        &pod,
+        "apply_change",
+        json!({"collection": "trips", "changes": [
+            {"op": "add_field", "name": "left", "type": "number", "default": 0,
+             "compute": {"kind": "rollup", "collection": "packing", "via": "trip", "op": "count",
+                         "where": open}},
+            {"op": "add_field", "name": "left_too", "type": "number", "default": 0,
+             "compute": {"kind": "count", "from": "name", "collection": "packing",
+                         "key": "trip_name", "where": open}}]}),
+    )
+    .await;
+    let d = ok(&pod, "describe_collection", json!({"collection": "trips"})).await;
+    for i in [1, 2] {
+        assert_eq!(
+            d["definition"]["fields"][i]["compute"]["where"], open,
+            "{d}"
+        );
+    }
+    let trip = add(&pod, "trips", json!({"name": "Lakeside"})).await;
+    let item = |name: &str| json!({"name": name, "trip": trip, "trip_name": "Lakeside"});
+    let towel = add(&pod, "packing", item("Towel")).await;
+    add(&pod, "packing", item("Tent")).await;
+    let left = || async {
+        let r = row(&pod, "trips", "id", &trip).await;
+        (r["left"].clone(), r["left_too"].clone())
+    };
+    // An empty field doesn't equal it either.
+    assert_eq!(left().await, (json!(2), json!(2)));
+    let (status, v) = post(
+        &pod,
+        "packing",
+        "update",
+        json!({"id": towel, "state": "packed"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    assert_eq!(left().await, (json!(1), json!(1)));
 }
