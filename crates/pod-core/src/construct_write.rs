@@ -903,13 +903,16 @@ pub fn no_new_outward(
         let e = first.entry(n.as_str()).or_insert(*seq);
         *e = (*e).min(*seq);
     }
+    let mut walk = super::adopted::Walk::new(&objects, &source_outward);
     let mut found = Vec::new();
     for (&name, &before) in &first {
         let Some(id) = cstore::name(conn, name).map_err(store_err)? else {
             continue;
         };
-        let mut new = super::adopted::outward_reach(&objects, &id, &source_outward)
-            .map_err(|e| refuse("invalid_layout", e))?;
+        let mut new = walk
+            .reached(&id)
+            .map_err(|e| refuse("invalid_layout", e))?
+            .outward;
         // What the name reached before this write, newest first.
         for entry in cstore::history(conn, name)
             .map_err(store_err)?
@@ -920,16 +923,15 @@ pub fn no_new_outward(
             if new.is_empty() {
                 break;
             }
-            let old = super::adopted::outward_reach(&objects, &entry.hash, &source_outward)
-                .unwrap_or_default();
-            new.retain(|v| !old.contains(v));
+            let old = walk.reached(&entry.hash).unwrap_or_default();
+            new.retain(|v| !old.outward.contains(v));
         }
         found.extend(new.into_iter().map(|v| (name.to_owned(), v)));
     }
     if !found.is_empty() {
         return Err(crate::mcp::outward_reach_refused(has, &found));
     }
-    let hosts = new_hosts(conn, &objects, &first).map_err(store_err)?;
+    let hosts = new_hosts(conn, &objects, &mut walk, &first).map_err(store_err)?;
     if hosts.is_empty() {
         Ok(())
     } else {
@@ -949,16 +951,18 @@ pub fn no_new_outward(
 fn new_hosts(
     conn: &Connection,
     objects: &ConnObjects<'_>,
+    walk: &mut super::adopted::Walk<'_>,
     first: &BTreeMap<&str, i64>,
 ) -> rusqlite::Result<Vec<(String, String)>> {
-    // A use site's `bind` is taken out of the node into its edge; what it
-    // passes is read as an address there too (`$in.<name>` may be a picture).
-    let hosts_of = |id: &str| {
+    // As written: its own tree, and what its use sites bind (taken out of
+    // the node into its edges).
+    let written = |id: &str| {
         construct_elements::materialize(objects, id)
             .map(|m| {
                 let mut hosts = super::edit_groups::hosts_in(&m.node);
                 for e in &m.edges {
                     hosts.extend(super::edit_groups::passed_hosts(&e.bind));
+                    hosts.extend(e.bind.values().flat_map(super::edit_groups::hosts_in));
                 }
                 hosts
             })
@@ -967,7 +971,8 @@ fn new_hosts(
     let mut now = Vec::new();
     for name in first.keys() {
         if let Some(id) = cstore::name(conn, name)? {
-            let hosts = hosts_of(&id);
+            // Drawn above already, so this can't fail.
+            let hosts = walk.reached(&id).unwrap_or_default().hosts;
             if !hosts.is_empty() {
                 now.push((*name, hosts));
             }
@@ -983,7 +988,7 @@ fn new_hosts(
             .filter(|e| e.seq < *before && !e.hash.is_empty())
             .take(OUTWARD_HISTORY)
         {
-            known.extend(hosts_of(&entry.hash));
+            known.extend(walk.reached(&entry.hash).unwrap_or_default().hosts);
         }
     }
     let unknown = |known: &BTreeSet<String>| {
@@ -999,12 +1004,12 @@ fn new_hosts(
     // The pod's other screens (a layout the write re-sealed over a changed
     // component is one it moved), each as written: drawn with the inputs a
     // moved name binds, a screen shows what this write passed it, which
-    // the moved name's own edges were read for above.
+    // the moved name's own walk found above.
     for l in live_layouts(conn)? {
         if !first.contains_key(l.name.as_str())
             && let Some(id) = cstore::name(conn, &l.name)?
         {
-            known.extend(hosts_of(&id));
+            known.extend(written(&id));
         }
     }
     Ok(unknown(&known))
