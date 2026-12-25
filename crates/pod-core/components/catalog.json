@@ -77,7 +77,7 @@
   },
   "filled_card": {
     "category": "container",
-    "use_when": "A filled card whose text takes one colour: an item's heading, a status at a glance."
+    "use_when": "A filled card with no border, a column or one row: an item's heading, a status at a glance, a tinted panel."
   },
   "footer_bar": {
     "category": "scaffold",

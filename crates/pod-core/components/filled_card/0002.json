@@ -1,0 +1,175 @@
+{
+  "note": "color is optional, corner sets the corners, and row puts the children on one row",
+  "component": {
+    "doc": "A filled, rounded card with no border: its children in a column, or with row on one centred row (an icon, then text), its text in one colour while color is set. An item's heading on its screen, a status at a glance, a tinted panel that tells or asks something. The filled counterpart of core:card. For a heading over a text in one tone use core:callout, which draws both. Wrap it in core://Tappable to open something.",
+    "params": [
+      {
+        "name": "background",
+        "type": "text",
+        "doc": "Fill colour (#RRGGBB or a binding such as ${local://theme#accent_surface}).",
+        "required": true
+      },
+      {
+        "name": "color",
+        "type": "text",
+        "doc": "Colour of the text and icons inside (#RRGGBB or a binding such as ${local://theme#accent}); left out while empty, so they keep their own.",
+        "default": ""
+      },
+      {
+        "name": "spacing",
+        "type": "number",
+        "doc": "Space between the children.",
+        "default": 0
+      },
+      {
+        "name": "corner",
+        "type": "number",
+        "doc": "Corner radius in dp.",
+        "default": 16
+      },
+      {
+        "name": "padding_h",
+        "type": "number",
+        "doc": "Side padding.",
+        "default": 16
+      },
+      {
+        "name": "padding_v",
+        "type": "number",
+        "doc": "Top and bottom padding.",
+        "default": 16
+      },
+      {
+        "name": "row",
+        "type": "bool",
+        "doc": "Put the children on one row, centred across it, instead of a column; spacing is then the space between them across.",
+        "default": false
+      }
+    ],
+    "children": true,
+    "template": {
+      "type": "core://Box",
+      "background": "$arg.background",
+      "content_color": {
+        "type": "core://IfArg",
+        "arg": "color",
+        "then": "$arg.color"
+      },
+      "corner_dp": "$arg.corner",
+      "padding_h_dp": "$arg.padding_h",
+      "padding_v_dp": "$arg.padding_v",
+      "content": {
+        "type": "core://IfArg",
+        "arg": "row",
+        "then": {
+          "type": "core://Row",
+          "align": "Center",
+          "spacing_dp": "$arg.spacing",
+          "children": [
+            {
+              "type": "core://Children"
+            }
+          ]
+        },
+        "else": {
+          "type": "core://Column",
+          "spacing_dp": "$arg.spacing",
+          "children": [
+            {
+              "type": "core://Children"
+            }
+          ]
+        }
+      }
+    },
+    "examples": [
+      {
+        "args": {
+          "background": "${local://theme#accent_surface}",
+          "color": "${local://theme#accent}",
+          "spacing": 6
+        },
+        "children": [
+          {
+            "type": "core://Text",
+            "value_expr": "$item.when",
+            "style": "Label"
+          },
+          {
+            "type": "core://Text",
+            "value_expr": "$item.title",
+            "style": "Headline"
+          }
+        ],
+        "note": "an item's heading on its own screen"
+      },
+      {
+        "args": {
+          "background": "#1E8E3E",
+          "color": "#FFFFFF",
+          "spacing": 4,
+          "padding_h": 20,
+          "padding_v": 18
+        },
+        "children": [
+          {
+            "type": "core://Text",
+            "value_expr": "All good",
+            "style": "Display"
+          },
+          {
+            "type": "core://Text",
+            "value_expr": "Up for 3 days",
+            "style": "Body"
+          }
+        ],
+        "note": "a status at a glance"
+      },
+      {
+        "args": {
+          "background": "${local://theme#success_surface}",
+          "corner": 18,
+          "spacing": 14,
+          "row": true
+        },
+        "children": [
+          {
+            "type": "core://Use",
+            "component": "core:check_circle",
+            "args": {
+              "done": true
+            }
+          },
+          {
+            "type": "core://Text",
+            "value_expr": "All three printers are online",
+            "style": "Label"
+          }
+        ],
+        "note": "a status at a glance, on one row"
+      },
+      {
+        "args": {
+          "background": "${local://theme#accent_surface}",
+          "corner": 12,
+          "spacing": 6,
+          "padding_h": 12,
+          "padding_v": 10
+        },
+        "children": [
+          {
+            "type": "core://Text",
+            "value_expr": "Bring a towel",
+            "style": "Label"
+          },
+          {
+            "type": "core://Text",
+            "value_expr": "The pool at Lakeside doesn't lend them on Sundays.",
+            "style": "Body"
+          }
+        ],
+        "note": "a tip, its text in the page's own colour"
+      }
+    ]
+  }
+}
