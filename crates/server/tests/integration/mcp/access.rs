@@ -1146,7 +1146,7 @@ async fn below_outward_a_write_cant_bind_something_outward_through_other_layouts
             .tool(
                 &key,
                 "define_component",
-                json!({ "name": name, "definition": {
+                json!({ "name": name, "component": {
                     "doc": "One thing per entry.",
                     "params": [{ "name": "list", "type": "json" }],
                     "template": { "type": "core://Column", "children": [
