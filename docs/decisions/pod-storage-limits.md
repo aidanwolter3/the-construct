@@ -68,3 +68,11 @@ off the pod-code and registration limits, where too many people share one.
 **Update (2026-12-11): 500 layouts a pod.** The cap of 50 layouts (`pod_core::layouts::Caps`, temporary pods
 included) filled up on an everyday admin pod. It is now 500. The storage quota above is what bounds a pod's layout
 versions, not the layout count, so the per-table estimate grows but no pod can hold more than its quota.
+
+**Update (2026-12-25, security audit): a layout patch is held to limits as it is applied.** `update_layout`'s
+`json_patch` was applied whole before the layout's size and depth were checked, and `copy` can put the document into
+itself: about 25 operations, under 2 KB, would have held more memory than the server has, and any temporary pod could
+send them. D25's old layout agent had such limits; the tool that replaced it lost them. A patch now has at most 1,000
+operations, copies at most four times the largest layout (1 MiB) and puts nothing deeper than twice a layout's depth,
+each checked before the operation copies or moves anything (`pod_core::mcp::apply_patch`). Considered: checking the
+document's size after every operation, as D25 did, which reads the whole document each time and only after it grew.
