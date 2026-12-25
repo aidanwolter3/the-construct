@@ -2401,6 +2401,7 @@ fn resolved(def: &Definition, c: &[model::Condition]) -> Option<Vec<model::Condi
             def.field(&c.field).map(|f| model::Condition {
                 field: f.id.clone(),
                 equals: c.equals.clone(),
+                not: c.not,
             })
         })
         .collect()

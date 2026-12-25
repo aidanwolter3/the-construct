@@ -160,12 +160,7 @@ impl View {
     pub fn describe(&self, def: &Definition) -> Value {
         let mut v = json!({ "name": self.name, "query_key": key(&def.name, &self.name) });
         if !self.conditions.is_empty() {
-            v["where"] = Value::Array(
-                self.conditions
-                    .iter()
-                    .map(|c| json!({ "field": def.name_of(&c.field), "equals": c.equals }))
-                    .collect(),
-            );
+            v["where"] = model::conditions_json(&self.conditions, &|id| def.name_of(id));
         }
         if let Some(d) = &self.date {
             let mut w = json!({ "field": def.name_of(&d.field) });
@@ -230,39 +225,10 @@ pub fn parse(def: &Definition, spec: &Value) -> Result<View, String> {
             model::MAX_NAME_CHARS
         ));
     }
-    let items: Vec<&Value> = match spec.get("where") {
-        None | Some(Value::Null) => Vec::new(),
-        Some(Value::Array(a)) => a.iter().collect(),
-        Some(one @ Value::Object(_)) => vec![one],
-        Some(_) => {
-            return Err(format!(
-                "view '{name}': where is {{field, equals}} or a list of them"
-            ));
-        }
-    };
-    if items.len() > model::MAX_CONDITIONS {
-        return Err(format!(
-            "view '{name}': where has at most {} conditions",
-            model::MAX_CONDITIONS
-        ));
-    }
-    let mut conditions = Vec::new();
-    for c in items {
-        let field = c["field"].as_str().unwrap_or("");
-        let equals = match c.get("equals") {
-            Some(Value::String(s)) => s.clone(),
-            Some(v @ (Value::Bool(_) | Value::Number(_))) => v.to_string(),
-            _ => {
-                return Err(format!(
-                    "view '{name}': where '{field}' needs equals (text, true, false or a number)"
-                ));
-            }
-        };
-        conditions.push(Condition {
-            field: field_id(def, &name, "where", field)?,
-            equals,
-        });
-    }
+    let conditions = model::parse_conditions(spec.get("where"), model::MAX_CONDITIONS, &|n| {
+        field_id(def, &name, "where", n)
+    })
+    .map_err(|e| format!("view '{name}': where: {}", e.why))?;
     let date = match spec.get("date") {
         None | Some(Value::Null) => None,
         Some(d @ Value::Object(_)) => {
@@ -677,6 +643,45 @@ mod tests {
         // No order: the collection's own.
         let first = parse(&d, &json!({"name": "first", "limit": 1})).unwrap();
         assert_eq!(ids(&first.select(&d, &rows, &Zone::Fixed(0), now)), ["a"]);
+    }
+
+    #[test]
+    fn where_not_keeps_the_other_rows() {
+        let d = def();
+        let spec = json!({"name": "titled", "where": [
+            {"field": "title", "equals": "", "not": true},
+            {"field": "points", "equals": 3, "not": true},
+            {"field": "done", "equals": false, "not": false}]});
+        let v = parse(&d, &spec).unwrap();
+        let rows = [
+            row("a", json!({"f1": "Rake leaves", "f5": 3})),
+            row("b", json!({"f1": "Paint the fence", "f5": 2})),
+            row("c", json!({"f1": "", "f5": 2})),
+            row("d", json!({"f1": "Fix the gate"})),
+            row("e", json!({"f1": "Sweep", "f2": true})),
+        ];
+        assert_eq!(ids(&v.select(&d, &rows, &Zone::Fixed(0), 0)), ["b", "d"]);
+        // It is described as it was given, so an edit of it keeps it, and a
+        // condition without it is stored as before.
+        let told = v.describe(&d);
+        assert_eq!(
+            told["where"],
+            json!([{"field": "title", "equals": "", "not": true},
+                {"field": "points", "equals": "3", "not": true},
+                {"field": "done", "equals": "false"}])
+        );
+        assert_eq!(parse(&d, &told).unwrap(), v);
+        let stored = serde_json::to_value(&v).unwrap();
+        assert_eq!(
+            stored["where"][2],
+            json!({"field": "f2", "equals": "false"})
+        );
+        assert_eq!(serde_json::from_value::<View>(stored).unwrap(), v);
+        let e = parse(
+            &d,
+            &json!({"name": "x", "where": {"field": "done", "equals": true, "not": "yes"}}),
+        );
+        assert!(e.unwrap_err().contains("not is true or false"));
     }
 
     #[test]

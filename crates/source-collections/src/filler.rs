@@ -36,7 +36,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use crate::model::{Condition, Definition, Defs, Kind};
+use crate::model::{self, Condition, Definition, Defs, Kind};
 
 /// Most fillers per collection.
 pub const MAX_FILLERS: usize = 50;
@@ -1044,19 +1044,10 @@ impl Filler {
             v["refresh"] = json!(self.refresh().as_str());
         }
         if !self.keep.is_empty() {
-            v["keep"] = conditions_json(&self.keep, &name);
+            v["keep"] = model::conditions_json(&self.keep, &name);
         }
         v
     }
-}
-
-/// Conditions as `[{field, equals}]`, fields named by `name`.
-fn conditions_json(c: &[Condition], name: &dyn Fn(&str) -> String) -> Value {
-    json!(
-        c.iter()
-            .map(|c| json!({"field": name(&c.field), "equals": c.equals}))
-            .collect::<Vec<_>>()
-    )
 }
 
 impl ForEach {
@@ -1068,7 +1059,7 @@ impl ForEach {
             v["from"] = json!(self.from);
         }
         if !self.conditions.is_empty() {
-            v["where"] = conditions_json(&self.conditions, &same);
+            v["where"] = model::conditions_json(&self.conditions, &same);
         }
         if !self.context.is_empty() {
             v["context"] = json!(
@@ -1077,7 +1068,7 @@ impl ForEach {
                     .map(|c| {
                         let mut x = json!({"collection": c.collection, "limit": c.limit});
                         if !c.conditions.is_empty() {
-                            x["where"] = conditions_json(&c.conditions, &same);
+                            x["where"] = model::conditions_json(&c.conditions, &same);
                         }
                         if !c.fields.is_empty() {
                             x["fields"] = json!(c.fields);
@@ -1760,39 +1751,13 @@ pub fn parse_in(
     })
 }
 
-/// `[{field, equals}]` (or one), each field resolved by `field`.
+/// A filler's `where` or `keep` at `at`, each field resolved by `field`.
 fn conditions_in(
     v: Option<&Value>,
     at: &str,
     field: &dyn Fn(&str) -> Result<String, String>,
 ) -> Result<Vec<Condition>, String> {
-    let items: Vec<&Value> = match v {
-        None | Some(Value::Null) => return Ok(Vec::new()),
-        Some(Value::Array(a)) => a.iter().collect(),
-        Some(one @ Value::Object(_)) => vec![one],
-        Some(_) => return Err(format!("{at} is {{field, equals}} or a list of them")),
-    };
-    if items.len() > 10 {
-        return Err(format!("{at} has at most 10 conditions"));
-    }
-    let mut out = Vec::new();
-    for c in items {
-        let name = c.get("field").and_then(Value::as_str).unwrap_or("").trim();
-        let equals = match c.get("equals") {
-            Some(Value::String(s)) => s.clone(),
-            Some(v @ (Value::Bool(_) | Value::Number(_))) => v.to_string(),
-            _ => {
-                return Err(format!(
-                    "{at}: each condition is {{field, equals}} (equals: text, true, false or a number)"
-                ));
-            }
-        };
-        out.push(Condition {
-            field: field(name)?,
-            equals,
-        });
-    }
-    Ok(out)
+    model::parse_conditions(v, model::MAX_CONDITIONS, field).map_err(|e| format!("{at}: {}", e.why))
 }
 
 /// A live field of `def` named `n` (or an alias): its name as stored.

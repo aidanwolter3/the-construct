@@ -401,7 +401,7 @@ pub fn tool_specs() -> Vec<Value> {
     let source = json!({ "type": "object", "description": "{collection, where?, start, end?, time?, end_time?, duration_minutes?, title, location?, description?}",
         "properties": {
             "collection": { "type": "string" },
-            "where": { "description": "{field, equals} or a list of them, all of which must match (as a view's where)" },
+            "where": { "description": "{field, equals, not?} or a list of them, all of which must match (as a view's where)" },
             "start": { "type": "string", "description": "A date or datetime field" },
             "end": { "type": "string", "description": "A date or datetime field (optional)" },
             "time": { "type": "string", "description": "A text field with the start time (\"8:00 AM\", \"15:45\"), for a date start" },

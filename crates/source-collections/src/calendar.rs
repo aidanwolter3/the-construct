@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use web_extract::when::{When, Zone};
 
 use crate::db::{self, Row};
-use crate::model::{Condition, Definition, Field, Kind};
+use crate::model::{self, Condition, Definition, Field, Kind};
 
 /// Longest title, location or description an event carries.
 const MAX_TEXT: usize = 4000;
@@ -219,46 +219,18 @@ fn parse(defs: &HashMap<String, Definition>, spec: &Value, at: &str) -> Result<S
             ));
         }
     };
-    let items: Vec<&Value> = match spec.get("where") {
-        None | Some(Value::Null) => Vec::new(),
-        Some(Value::Array(a)) => a.iter().collect(),
-        Some(one @ Value::Object(_)) => vec![one],
-        Some(_) => {
-            return Err(refuse(
-                format!("{at}/where"),
-                "where is {field, equals} or a list of them",
-            ));
-        }
-    };
-    let mut conditions = Vec::new();
-    for (i, c) in items.iter().enumerate() {
-        let here = format!("{at}/where/{i}");
-        let field = c["field"].as_str().unwrap_or("").trim();
-        let f = def.field(field).ok_or_else(|| {
-            refuse(
-                format!("{here}/field"),
-                format!(
-                    "where: '{field}' is not a field of {} ({})",
-                    def.name,
-                    fields_list(def)
-                ),
+    // Read again at every render, so no cap: a feed already published keeps
+    // working.
+    let conditions = model::parse_conditions(spec.get("where"), usize::MAX, &|n| {
+        def.field(n).map(|f| f.id.clone()).ok_or_else(|| {
+            format!(
+                "'{n}' is not a field of {} ({})",
+                def.name,
+                fields_list(def)
             )
-        })?;
-        let equals = match c.get("equals") {
-            Some(Value::String(s)) => s.clone(),
-            Some(v @ (Value::Bool(_) | Value::Number(_))) => v.to_string(),
-            _ => {
-                return Err(refuse(
-                    format!("{here}/equals"),
-                    "where needs equals (text, true, false or a number)",
-                ));
-            }
-        };
-        conditions.push(Condition {
-            field: f.id.clone(),
-            equals,
-        });
-    }
+        })
+    })
+    .map_err(|e| refuse(format!("{at}/where{}", e.at), format!("where: {}", e.why)))?;
     let title = template(def, spec, "title", at)?
         .filter(|t| !t.is_empty())
         .ok_or_else(|| {
