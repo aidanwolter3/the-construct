@@ -23,6 +23,7 @@
 //! it is in, its pointer and what that element is bound to.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use construct_elements::Objects;
 use serde_json::{Map, Value, json};
@@ -193,40 +194,174 @@ fn outward(r: &Reach, source_outward: &dyn Fn(&str) -> bool) -> Option<String> {
     }
 }
 
-/// The outward things element `el` reaches as it draws (decision
-/// `mcp-access-levels`): its own tree with what it uses materialized, and
-/// what the inputs it binds make an element it embeds or opens reach that
-/// the element doesn't reach by itself (that element's own reach is its
-/// own write's).
-/// `source_outward` says which of the sources' actions are outward
-/// (`Source::outward_action`).
-pub fn outward_reach(
-    objects: &dyn Objects,
-    el: &str,
-    source_outward: &dyn Fn(&str) -> bool,
-) -> Result<BTreeSet<String>, String> {
-    let of = |el: &str, inputs: &Map<String, Value>| {
-        construct_elements::materialize_with(objects, el, inputs).map_err(|e| e.to_string())
-    };
-    let set = |node: &Value| {
-        let mut found = Vec::new();
-        reaches(node, "", "", &mut found);
-        found
-            .iter()
-            .filter_map(|r| outward(r, source_outward))
-            .collect::<BTreeSet<_>>()
-    };
-    let m = of(el, &Map::new())?;
-    let mut out = set(&m.node);
-    for e in m.edges.iter().filter(|e| !e.bind.is_empty()) {
-        let Some(t) = e.el.as_deref().filter(|t| objects.object(t).is_some()) else {
-            continue;
+/// The most element instances [`Walk::reached`] draws for one element.
+const MAX_BOUND: usize = 500;
+
+/// What an element reaches as it draws: the outward things ([`outward`])
+/// and the web hosts.
+#[derive(Debug, Clone, Default)]
+pub struct Reached {
+    pub outward: BTreeSet<String>,
+    pub hosts: BTreeSet<String>,
+}
+
+/// One element drawn with some inputs: what its own tree reaches, and its
+/// edges that bind inputs, `(target element, bind)`.
+#[derive(Default)]
+struct Drawn {
+    outward: BTreeSet<String>,
+    hosts: BTreeSet<String>,
+    bound: Vec<(String, Map<String, Value>)>,
+}
+
+/// One thing an instance reaches: its element, whether it is a host, and it.
+type Found = (String, bool, String);
+
+impl Drawn {
+    fn found(&self, el: &str) -> impl Iterator<Item = Found> {
+        let of = |host: bool, set: &BTreeSet<String>| {
+            set.iter()
+                .map(|v| (el.to_owned(), host, v.clone()))
+                .collect::<Vec<_>>()
         };
-        let bound = set(&of(t, &e.bind)?.node);
-        let alone = of(t, &Map::new()).map(|m| set(&m.node)).unwrap_or_default();
-        out.extend(bound.difference(&alone).cloned());
+        of(false, &self.outward)
+            .into_iter()
+            .chain(of(true, &self.hosts))
     }
-    Ok(out)
+}
+
+/// Finds what elements reach for the check on writes below outward access
+/// (decision `mcp-access-levels`), drawing each element instance once:
+/// elements are immutable, so a name's earlier versions share them.
+pub struct Walk<'a> {
+    objects: &'a dyn Objects,
+    /// Which of the sources' actions are outward (`Source::outward_action`).
+    source_outward: &'a dyn Fn(&str) -> bool,
+    drawn: BTreeMap<String, Rc<Drawn>>,
+}
+
+impl<'a> Walk<'a> {
+    pub fn new(objects: &'a dyn Objects, source_outward: &'a dyn Fn(&str) -> bool) -> Self {
+        Self {
+            objects,
+            source_outward,
+            drawn: BTreeMap::new(),
+        }
+    }
+
+    fn drawn(&mut self, el: &str, inputs: &Map<String, Value>) -> Result<Rc<Drawn>, String> {
+        let id = construct_elements::instance_id(el, inputs);
+        if let Some(d) = self.drawn.get(&id) {
+            return Ok(d.clone());
+        }
+        let m = construct_elements::materialize_with(self.objects, el, inputs)
+            .map_err(|e| e.to_string())?;
+        let mut found = Vec::new();
+        reaches(&m.node, "", "", &mut found);
+        let d = Rc::new(Drawn {
+            outward: found
+                .iter()
+                .filter_map(|r| outward(r, self.source_outward))
+                .collect(),
+            hosts: super::edit_groups::hosts_in(&m.node),
+            bound: m
+                .edges
+                .into_iter()
+                .filter(|e| !e.bind.is_empty())
+                .filter_map(|e| Some((e.el?, e.bind)))
+                .filter(|(t, _)| self.objects.object(t).is_some())
+                .collect(),
+        });
+        self.drawn.insert(id, d.clone());
+        Ok(d)
+    }
+
+    /// What element `el` reaches as it draws: its own tree with what it uses
+    /// materialized, and what the inputs it binds make the elements it
+    /// embeds or opens reach, however many layouts pass them on, that those
+    /// elements don't reach by themselves (their own reach is their own
+    /// write's).
+    pub fn reached(&mut self, el: &str) -> Result<Reached, String> {
+        let own = self.drawn(el, &Map::new())?;
+        let mut out = Reached {
+            outward: own.outward.clone(),
+            hosts: own.hosts.clone(),
+        };
+        let mut left = MAX_BOUND;
+        for (t, bind) in &own.bound {
+            // What a use site passes is read as an address where it is
+            // written too, whatever its target does with it.
+            out.hosts.extend(super::edit_groups::passed_hosts(bind));
+            let mut found = self.passed_on(t, bind, &mut left)?;
+            if !found.is_empty() {
+                for f in self.alone(t) {
+                    found.remove(&f);
+                }
+            }
+            for (_, host, v) in found {
+                if host {
+                    &mut out.hosts
+                } else {
+                    &mut out.outward
+                }
+                .insert(v);
+            }
+        }
+        Ok(out)
+    }
+
+    /// What `el` bound with `bind` reaches that it doesn't unbound, and what
+    /// each element it passes those inputs on to does.
+    fn passed_on(
+        &mut self,
+        el: &str,
+        bind: &Map<String, Value>,
+        left: &mut usize,
+    ) -> Result<BTreeSet<Found>, String> {
+        let mut out = BTreeSet::new();
+        let mut seen = BTreeSet::new();
+        let mut queue = vec![(el.to_owned(), bind.clone())];
+        while let Some((el, bind)) = queue.pop() {
+            if !seen.insert(construct_elements::instance_id(&el, &bind)) {
+                continue;
+            }
+            *left = left.checked_sub(1).ok_or_else(|| {
+                format!("it passes inputs on to more than {MAX_BOUND} element instances")
+            })?;
+            let bound = self.drawn(&el, &bind)?;
+            let alone = self.drawn(&el, &Map::new()).unwrap_or_default();
+            let without: BTreeSet<Found> = alone.found(&el).collect();
+            out.extend(bound.found(&el).filter(|f| !without.contains(f)));
+            // An edge the inputs don't change is the element's own.
+            queue.extend(
+                bound
+                    .bound
+                    .iter()
+                    .filter(|e| !alone.bound.contains(e))
+                    .cloned(),
+            );
+        }
+        Ok(out)
+    }
+
+    /// Everything `el` reaches bound to nothing, through every input it
+    /// binds itself (as much as [`MAX_BOUND`] instances show).
+    fn alone(&mut self, el: &str) -> BTreeSet<Found> {
+        let mut out = BTreeSet::new();
+        let mut seen = BTreeSet::new();
+        let mut queue = vec![(el.to_owned(), Map::new())];
+        while let Some((el, bind)) = queue.pop() {
+            if seen.len() >= MAX_BOUND || !seen.insert(construct_elements::instance_id(&el, &bind))
+            {
+                continue;
+            }
+            if let Ok(d) = self.drawn(&el, &bind) {
+                out.extend(d.found(&el));
+                queue.extend(d.bound.iter().cloned());
+            }
+        }
+        out
+    }
 }
 
 fn add(out: &mut Vec<Reach>, kind: &'static str, value: &str, element: &str, at: String) {

@@ -205,3 +205,11 @@ page's text or a preview's injected entity could name another entity of the draw
 picture's address, or name its own field, which never ended: the app hung, and on the pod a drawing kept its turn
 until a restart. The row check still counts a value with a `${…}` as an address, since installed clients expand it
 until they are updated.
+
+Since then too (2026-12-25, security audit): what a layout binds was followed one edge deep, and only its plain texts
+were read as addresses. Home could bind an outward action to a layout that only passes its input on to the one that
+draws the button, or a list of picture addresses to a layout that draws one per entry, and neither was seen. The
+write check now draws every element the inputs of a moved name are passed on to, however many layouts pass them
+(`construct::adopted::Walk`), and reads both the outward actions and the sites there. What an element reaches by itself,
+through what it binds itself too, is still its own write's; a write whose inputs reach more than 500 element
+instances is refused.

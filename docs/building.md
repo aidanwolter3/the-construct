@@ -91,7 +91,7 @@ Writes are validated and appear in each name's history as written by Claude.
   jacks, sets secrets, watches devices and deletes. A tool that needs more answers `access_too_low`, and nothing
   happens. Rows Claude adds or changes below outward count as Claude's, not yours: a task row it queues doesn't start
   an agent run until you (or an outward connection) set it. Below outward, Claude also can't add a button (or any
-  action) that does an outward thing for you when you tap it: starting or scheduling agent runs, plugging jacks,
+  action, also one passed to another layout to draw) that does an outward thing for you when you tap it: starting or scheduling agent runs, plugging jacks,
   changing a connection's access, signing in or out, commenting or posting on Pixelfed as you, or pointing Taste at
   another service. Nor can it make the pod reach a site it doesn't use yet: a picture, link or address on a new
   site, in a layout, a component, a row or a collection's definition, also one put together from several rows'
