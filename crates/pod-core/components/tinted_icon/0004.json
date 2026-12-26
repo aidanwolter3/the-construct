@@ -1,0 +1,181 @@
+{
+  "note": "A short text in place of the icon (a step's number, ! or ?), its style, and the corner, so the marks layouts draw by hand fit it",
+  "component": {
+    "doc": "An icon, or a short text, in a tinted circle: a list row's leading icon, a category, a step's number, a ! or ? that says what a card is. The circle in tint_bg, what is in it in tint, centred. Give icon or text (text wins). tone picks the theme's pair in one word (accent, success, error, muted). Until issue #325's renderer fix is in the app, an icon-only core://Badge draws 2 dp left of centre; this component leaves that to the renderer rather than padding around it. For the ring or tick that says whether something is done use core:check_circle.",
+    "params": [
+      {
+        "name": "icon",
+        "type": "text",
+        "default": "",
+        "doc": "An icon name or path:<svg path> (24x24, filled). Leave it out when text is given."
+      },
+      {
+        "name": "text",
+        "type": "text",
+        "default": "",
+        "doc": "One or two characters instead of the icon (bindings allowed, such as $item.number)."
+      },
+      {
+        "name": "tone",
+        "type": "text",
+        "default": "",
+        "doc": "A tone instead of the two colours: accent, success, error or muted (the theme's pair for it). Empty: the colours given."
+      },
+      {
+        "name": "tint",
+        "type": "text",
+        "doc": "The icon's or text's colour (#RRGGBB or a binding such as ${local://theme#accent}).",
+        "default": "${local://theme#accent}"
+      },
+      {
+        "name": "tint_bg",
+        "type": "text",
+        "doc": "The circle's colour (#RRGGBB or a binding such as ${local://theme#accent_surface}).",
+        "default": "${local://theme#accent_surface}"
+      },
+      {
+        "name": "size",
+        "type": "number",
+        "doc": "The circle's diameter in dp.",
+        "default": 34
+      },
+      {
+        "name": "corner",
+        "type": "number",
+        "default": 0,
+        "doc": "Corner radius in dp: less than half the size for a rounded square; 0 for a circle."
+      },
+      {
+        "name": "style",
+        "type": "text",
+        "default": "Label",
+        "doc": "The text's core://Text style (Caption for a small circle)."
+      }
+    ],
+    "template": {
+      "type": "core://Box",
+      "background": {
+        "type": "core://IfArg",
+        "arg": "tone",
+        "equals": "success",
+        "then": "${local://theme#success_surface}",
+        "else": {
+          "type": "core://IfArg",
+          "arg": "tone",
+          "equals": "error",
+          "then": "${local://theme#error_surface}",
+          "else": {
+            "type": "core://IfArg",
+            "arg": "tone",
+            "equals": "muted",
+            "then": "${local://theme#muted_surface}",
+            "else": {
+              "type": "core://IfArg",
+              "arg": "tone",
+              "equals": "accent",
+              "then": "${local://theme#accent_surface}",
+              "else": "$arg.tint_bg"
+            }
+          }
+        }
+      },
+      "content_color": {
+        "type": "core://IfArg",
+        "arg": "tone",
+        "equals": "success",
+        "then": "${local://theme#success}",
+        "else": {
+          "type": "core://IfArg",
+          "arg": "tone",
+          "equals": "error",
+          "then": "${local://theme#error}",
+          "else": {
+            "type": "core://IfArg",
+            "arg": "tone",
+            "equals": "muted",
+            "then": "${local://theme#muted_text}",
+            "else": {
+              "type": "core://IfArg",
+              "arg": "tone",
+              "equals": "accent",
+              "then": "${local://theme#accent}",
+              "else": "$arg.tint"
+            }
+          }
+        }
+      },
+      "corner_dp": {
+        "type": "core://IfArg",
+        "arg": "corner",
+        "then": "$arg.corner",
+        "else": 512
+      },
+      "width_dp": "$arg.size",
+      "height_dp": "$arg.size",
+      "align": "Center",
+      "content": {
+        "type": "core://IfArg",
+        "arg": "text",
+        "then": {
+          "type": "core://Text",
+          "value_expr": "$arg.text",
+          "style": "$arg.style"
+        },
+        "else": {
+          "type": "core://Badge",
+          "text": "",
+          "icon": "$arg.icon"
+        }
+      }
+    },
+    "examples": [
+      {
+        "args": {
+          "icon": "notifications"
+        },
+        "note": "a bell in the accent colours"
+      },
+      {
+        "args": {
+          "icon": "shopping_cart",
+          "tint": "${local://theme#error}",
+          "tint_bg": "${local://theme#error_surface}",
+          "size": 28
+        },
+        "note": "a smaller, warning-toned cart"
+      },
+      {
+        "args": {
+          "icon": "check",
+          "tone": "success"
+        },
+        "note": "a tick in the success tone"
+      },
+      {
+        "args": {
+          "text": "3",
+          "size": 26
+        },
+        "note": "a step's number in a guide"
+      },
+      {
+        "args": {
+          "text": "!",
+          "style": "Caption",
+          "tone": "error",
+          "size": 24
+        },
+        "note": "a small mark on a row that needs attention"
+      },
+      {
+        "args": {
+          "icon": "favorite",
+          "tone": "muted",
+          "size": 40,
+          "corner": 10
+        },
+        "note": "a rounded square for a category"
+      }
+    ]
+  }
+}
