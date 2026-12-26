@@ -213,7 +213,7 @@
   },
   "tinted_icon": {
     "category": "primitive",
-    "use_when": "An icon in a tinted circle: a row's leading icon, a category."
+    "use_when": "An icon or a short text in a tinted circle: a row's leading icon, a category, a step's number, a ! or ?."
   },
   "tinted_text": {
     "category": "primitive",
