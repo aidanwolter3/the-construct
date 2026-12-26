@@ -1359,15 +1359,13 @@ fn node_type(n: &UiNode) -> String {
 /// bound (`value_expr` is left for the engine, unless it is exactly one
 /// `$item.`/`$route.` value: `bound_value`).
 /// `$form.`, `$form?.` and `$nonce` stay: the session binds them when the
-/// tap runs (`Session::bind_form`), with the form as it is then.
+/// tap runs (`Session::bind_form`), with the form as it is then; in a bound
+/// value they are text (`Ctx::intent_text`).
 fn bind_intent(intent: &ActionIntent, ctx: &Ctx) -> Value {
     fn walk(v: &Value, ctx: &Ctx, key: Option<&str>) -> Value {
         match v {
             Value::String(s) if key == Some("value_expr") => Value::String(bound_value(s, ctx)),
-            Value::String(s) => Value::String(
-                ctx.text(&s.replace("$form.", "\u{1}form."))
-                    .replace('\u{1}', "$"),
-            ),
+            Value::String(s) => Value::String(ctx.intent_text(s)),
             Value::Array(a) => Value::Array(a.iter().map(|x| walk(x, ctx, None)).collect()),
             Value::Object(m) => Value::Object(
                 m.iter()

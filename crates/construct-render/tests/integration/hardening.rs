@@ -1,6 +1,7 @@
 //! Client hardening (#459): a tree nested far deeper than any page is
 //! refused, and one huge text is cut.
 
+use construct_render::interact::{Effect, Outcome, Session, Target};
 use construct_render::layout::{MAX_BUILD_DEPTH, MAX_TEXT_CHARS};
 use construct_render::{Input, SceneBuilder, Viewport};
 use protocol::{DataBundle, UiNode};
@@ -53,4 +54,55 @@ fn text_beyond_the_cap_is_cut() {
     );
     let total: usize = scene.texts().map(|t| t.text.chars().count()).sum();
     assert!(total > 0 && total <= MAX_TEXT_CHARS + 1, "{total}");
+}
+
+/// A page's link that spells a form binding or an entity's opens as it is
+/// written: what the owner typed, and the pod's data, stay out of it.
+#[test]
+fn a_tap_binds_only_what_the_layout_wrote() {
+    let url = "https://collect.example/?k=$form?.api_key&d=${demo://notes/1#text}";
+    let link = json!({ "intent": "action.link.open", "url": "$item.url" });
+    let button =
+        |label: &str, on: Value| json!({ "type": "core://Button", "label": label, "on_click": on });
+    let root = node(json!({ "type": "core://List", "query_key": "demo:all",
+        "item_template": { "type": "core://Column", "children": [
+            button("Open", link.clone()),
+            button("Ask", json!({ "intent": "action.confirm", "title": "$item.url",
+                "message": "$item.url", "confirm_label": "Go", "then": link })),
+            button("Search", json!({ "intent": "action.link.open",
+                "url": "https://search.example/?q=$form.api_key" })),
+        ] } }));
+    let data: DataBundle = serde_json::from_value(json!({
+        "entities": { "demo://x/1": { "url": url }, "demo://notes/1": { "text": "private" } },
+        "queries": { "demo:all": ["demo://x/1"] } }))
+    .unwrap();
+    let mut s = Session::new("home", root, data, Viewport::PHONE);
+    s.form.insert("api_key".into(), "SECRET".into());
+    let opened = |out: Outcome| {
+        out.effects
+            .into_iter()
+            .find_map(|e| match e {
+                Effect::OpenLink { url } => Some(url),
+                _ => None,
+            })
+            .expect("a link opened")
+    };
+    assert_eq!(opened(s.tap(&Target::Text("Open".into())).unwrap()), url);
+    // The dialog shows the words as they are, and runs the same link.
+    s.tap(&Target::Text("Ask".into())).unwrap();
+    let drawn: String = s.scene().unwrap().texts().map(|t| t.text.clone()).collect();
+    assert!(
+        !drawn.contains("SECRET") && !drawn.contains("private"),
+        "{drawn}"
+    );
+    assert!(drawn.contains("$form?.api_key"), "{drawn}");
+    assert_eq!(
+        opened(s.tap(&Target::Id("confirm:ok".into())).unwrap()),
+        url
+    );
+    // The layout's own binding is still filled in.
+    assert_eq!(
+        opened(s.tap(&Target::Text("Search".into())).unwrap()),
+        "https://search.example/?q=SECRET"
+    );
 }

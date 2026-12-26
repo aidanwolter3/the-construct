@@ -22,6 +22,38 @@ pub struct Reads {
 /// records what the parts inside it read too).
 pub type ReadLog = RefCell<Vec<Reads>>;
 
+/// What a tap fills in (`Session::bind_form`), not the frame it is drawn in.
+const AT_THE_TAP: [&str; 3] = ["$form.", "$form?.", "$nonce"];
+/// Stands for the `$` of an [`AT_THE_TAP`] token an intent's own text wrote,
+/// while [`Ctx::intent_text`] binds the rest. A Unicode noncharacter: no
+/// text has it, and JSON keeps it as it is.
+const OWN: char = '\u{FDD0}';
+/// Stands for a `$` that is text although it reads as one of those tokens,
+/// until the tap ([`released`]).
+const HELD: char = '\u{FDD1}';
+
+fn mark(text: &str, with: char) -> String {
+    AT_THE_TAP.iter().fold(text.to_owned(), |s, t| {
+        s.replace(t, &format!("{with}{}", &t[1..]))
+    })
+}
+
+/// `text` of an intent that is bound already, for one that is bound again:
+/// every `$` in it is text.
+pub fn held_whole(text: &str) -> String {
+    text.replace('$', &HELD.to_string())
+}
+
+/// Whether [`released`] changes `text`.
+pub fn has_held(text: &str) -> bool {
+    text.contains(HELD)
+}
+
+/// `text` as bound: what was marked as text is `$` again.
+pub fn released(text: &str) -> String {
+    text.replace(HELD, "$")
+}
+
 /// What a binding reads: the data, the form values, the route and the
 /// current item.
 #[derive(Clone, Copy)]
@@ -97,6 +129,29 @@ impl<'a> Ctx<'a> {
     /// missing `$item` field: left as written, as the shared UI does).
     pub fn text(&self, expr: &str) -> String {
         self.text_with(expr, &mut render)
+    }
+
+    /// An intent's text with every binding replaced but `$form.`, `$form?.`
+    /// and `$nonce`, which the tap fills in (`Session::bind_form`). Only
+    /// those the text itself wrote stay: one that a bound value brings is
+    /// marked as text ([`HELD`]), or a link others wrote would carry off
+    /// what the owner typed.
+    pub fn intent_text(&self, expr: &str) -> String {
+        if !expr.contains('$') && item_field(expr, true).is_none() {
+            return expr.to_owned();
+        }
+        let clean = |v: String| v.replace([OWN, HELD], "");
+        let route = self
+            .route
+            .iter()
+            .map(|(k, v)| (k.clone(), clean(v.clone())))
+            .collect();
+        let ctx = Ctx {
+            route: &route,
+            ..*self
+        };
+        let bound = ctx.text_with(&mark(expr, OWN), &mut |v| clean(render(v)));
+        mark(&bound, HELD).replace(OWN, "$")
     }
 
     /// [`Ctx::text`], with each bound item and entity value drawn by
@@ -412,6 +467,43 @@ mod tests {
         assert_eq!(ctx.text("${demo://notes/$item.id#name}."), "private.");
         assert_eq!(ctx.text("${$item.at}."), "private.");
         assert_eq!(ctx.text("open ${demo $item.id"), "open ${demo 1");
+    }
+
+    /// What the tap fills in is only what the intent itself wrote.
+    #[test]
+    fn a_bound_value_brings_no_form_token_to_an_intent() {
+        let (entities, queries) = (BTreeMap::new(), BTreeMap::new());
+        let form = BTreeMap::new();
+        let route = BTreeMap::from([("to".to_owned(), "$form.key".to_owned())]);
+        let theme = Theme::new(false, &entities);
+        let item = record(json!({ "a": "$form.key $form?.key $nonce $5",
+            "b": "\u{FDD0}form.key", "c": "form.key" }));
+        let ctx = Ctx {
+            entities: &entities,
+            queries: &queries,
+            form: &form,
+            route: &route,
+            theme: &theme,
+            item: None,
+            item_uri: None,
+            reads: None,
+        }
+        .with_item("demo://x/1", &item);
+        for t in ["$item.a", "x $item.a", "$item.b", "$$item.c", "$route.to"] {
+            let bound = ctx.intent_text(t);
+            assert!(
+                !AT_THE_TAP.iter().any(|k| bound.contains(k)),
+                "{t}: {bound}"
+            );
+        }
+        assert_eq!(
+            released(&ctx.intent_text("$item.a")),
+            "$form.key $form?.key $nonce $5"
+        );
+        assert_eq!(
+            ctx.intent_text("/$form.q/$form?.q/$nonce"),
+            "/$form.q/$form?.q/$nonce"
+        );
     }
 
     #[test]

@@ -19,3 +19,9 @@ Found by the security audit of 2026-11-21 (issue #459). Four small client-side g
 
 Not done: Android's `pod.json`, `cache.db` and push keys stay unencrypted (backups are off and the session is in
 the Keystore); the OAuth App Link is already preferred where the pod has one.
+
+Added 2026-12-26: **a tap fills in only what the layout wrote.** An intent is bound twice: `$item`, `$route` and
+`${…}` when its frame is drawn, `$form` and `$nonce` at the tap. A value others wrote (a page's tickets link) could
+spell `$form?.api_key`, and the tap put what the owner had typed into the address it opened. Such a token in a bound
+value is now marked as text while the frame is drawn (`Ctx::intent_text`) and read as written at the tap. A confirm
+dialog's words and intent, bound before it opens, are drawn and run as they are.

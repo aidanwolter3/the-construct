@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
+use crate::bind::{has_held, held_whole, released};
 use crate::cpu::CpuRenderer;
 use crate::layout::{
     Input, Laid, NO_PANELS, Panel, Panels, Pressed, RenderError, SceneBuilder, Viewport, panel_id,
@@ -2640,7 +2641,11 @@ impl Session {
     /// becomes that list.
     pub fn bind_form(&self, intent: &Value) -> Option<Value> {
         let text = intent.to_string();
-        if !text.contains("$form.") && !text.contains("$form?.") && !text.contains("$nonce") {
+        if !text.contains("$form.")
+            && !text.contains("$form?.")
+            && !text.contains("$nonce")
+            && !has_held(&text)
+        {
             return Some(intent.clone());
         }
         let nonce = new_nonce();
@@ -4639,8 +4644,14 @@ impl Session {
     fn confirm(&mut self, intent: &Value, out: &mut Vec<Effect>) {
         let title = intent["title"].as_str().unwrap_or("Are you sure?");
         let label = intent["confirm_label"].as_str().unwrap_or("OK");
+        // The words and the intent are bound already, with what others wrote
+        // in them: the words are the dialog's `$route`, drawn as they are.
+        let mut route = BTreeMap::from([
+            ("title".to_owned(), title.to_owned()),
+            ("label".to_owned(), label.to_owned()),
+        ]);
         let accept = json!({ "intent": "action.sequence", "steps": [
-            { "intent": "action.navigation.back" }, intent["then"].clone() ] });
+            { "intent": "action.navigation.back" }, held_intent(&intent["then"], None) ] });
         let button = |text: &str, tag: &str, on: Value| {
             json!({ "type": "core://Tappable", "tag": tag, "content_description": text, "on_click": on,
                 "content": { "type": "core://Box", "padding_h_dp": 12, "padding_v_dp": 10,
@@ -4648,14 +4659,17 @@ impl Session {
                     "content": { "type": "core://Text", "style": "Label", "value_expr": text } } })
         };
         let mut body =
-            vec![json!({ "type": "core://Text", "style": "Title", "value_expr": title })];
+            vec![json!({ "type": "core://Text", "style": "Title", "value_expr": "$route.title" })];
         if let Some(m) = intent["message"].as_str().filter(|m| !m.trim().is_empty()) {
-            body.push(json!({ "type": "core://Text", "style": "Body", "value_expr": m }));
+            route.insert("message".to_owned(), m.to_owned());
+            body.push(
+                json!({ "type": "core://Text", "style": "Body", "value_expr": "$route.message" }),
+            );
         }
         body.push(json!({ "type": "core://Row", "spacing_dp": 8, "children": [
             { "type": "core://Spacer" },
             button("Cancel", "confirm:cancel", json!({ "intent": "action.navigation.back" })),
-            button(label, "confirm:ok", accept),
+            button("$route.label", "confirm:ok", accept),
         ] }));
         let root = json!({ "type": "core://Box", "fill": true, "align": "Center", "padding_h_dp": 32,
             "content": { "type": "core://Box", "background": "${local://theme#card}", "corner_dp": 28,
@@ -4666,7 +4680,7 @@ impl Session {
             out.push(Effect::Nothing);
             return;
         };
-        let mut e = Entry::layout("confirm", root, BTreeMap::new());
+        let mut e = Entry::layout("confirm", root, route);
         e.frame = Frame::Dialog;
         self.stack.push(e);
         self.focused = None;
@@ -4689,8 +4703,8 @@ impl Session {
             "content": { "type": "core://Box", "background": "${local://theme#card}", "corner_dp": 28,
                 "padding_h_dp": 24, "padding_v_dp": 24,
                 "content": { "type": "core://Column", "spacing_dp": 16, "children": [
-                    { "type": "core://Text", "style": "Title", "value_expr": title },
-                    { "type": "core://Text", "style": "Body", "value_expr": message },
+                    { "type": "core://Text", "style": "Title", "value_expr": "$route.title" },
+                    { "type": "core://Text", "style": "Body", "value_expr": "$route.message" },
                     { "type": "core://Row", "children": [
                         { "type": "core://Spacer" },
                         { "type": "core://Tappable", "tag": "notice:ok", "content_description": "OK",
@@ -4701,7 +4715,12 @@ impl Session {
         let Ok(root) = serde_json::from_value::<UiNode>(root) else {
             return;
         };
-        let mut e = Entry::layout("notice", root, BTreeMap::new());
+        // Drawn as they are, with no bindings read in them.
+        let route = BTreeMap::from([
+            ("title".to_owned(), title.to_owned()),
+            ("message".to_owned(), message.to_owned()),
+        ]);
+        let mut e = Entry::layout("notice", root, route);
         e.frame = Frame::Dialog;
         self.stack.push(e);
         self.focused = None;
@@ -5674,7 +5693,7 @@ fn bind_form_text(
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
     while let Some(i) = rest.find('$') {
-        out.push_str(&rest[..i]);
+        out.push_str(&released(&rest[..i]));
         let after = &rest[i..];
         if let Some(t) = after.strip_prefix("$nonce") {
             out.push_str(nonce);
@@ -5706,8 +5725,25 @@ fn bind_form_text(
             }
         }
     }
-    out.push_str(rest);
+    out.push_str(&released(rest));
     Value::String(out)
+}
+
+/// An intent that is bound already, to be bound again as a dialog's: every
+/// `$` in it is text. (A `value_expr` is left to the engine both times.)
+fn held_intent(v: &Value, key: Option<&str>) -> Value {
+    match v {
+        Value::String(s) if key != Some("value_expr") && key != Some("intent") => {
+            Value::String(held_whole(s))
+        }
+        Value::Array(a) => Value::Array(a.iter().map(|x| held_intent(x, None)).collect()),
+        Value::Object(m) => Value::Object(
+            m.iter()
+                .map(|(k, x)| (k.clone(), held_intent(x, Some(k))))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
 }
 
 /// Paints a full-screen layout's page colours (`Laid::edge_colors`: top,
