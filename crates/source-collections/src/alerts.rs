@@ -2,7 +2,8 @@
 //! a row matches ("tell me when Improv
 //! Millbrook lists a Brass Lanterns show"). Data in the definition, not code:
 //! phrases of which one (`any`), every one (`all`) or none (`none`) must
-//! appear in the row's text fields (ignoring case and spacing), optionally
+//! appear in the row's text fields (ignoring case and spacing), conditions on
+//! its fields (`where`, as a view's: decision `alerts-take-where`), optionally
 //! only rows of one filler (a site), on some days of the week or within
 //! some days, read from a date or datetime field.
 //!
@@ -32,7 +33,7 @@ use serde_json::{Map, Value, json};
 
 use crate::NAME;
 use crate::db::{self, Row};
-use crate::model::{self, Definition, Kind};
+use crate::model::{self, Condition, Definition, Kind};
 
 /// Most alerts per collection (the first Events app allowed 100 rules).
 pub const MAX_ALERTS: usize = 100;
@@ -63,6 +64,9 @@ pub struct Alert {
     /// The fields (ids) searched; empty: every text field.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fields: Vec<String>,
+    /// Every condition must match (field ids), as a view's.
+    #[serde(rename = "where", default, skip_serializing_if = "Vec::is_empty")]
+    pub conditions: Vec<Condition>,
     /// Only rows this filler wrote.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub filler: Option<String>,
@@ -105,12 +109,14 @@ impl Alert {
     /// The field ids it reads.
     pub fn sources(&self) -> Vec<String> {
         let mut out = self.fields.clone();
+        out.extend(self.conditions.iter().map(|c| c.field.clone()));
         out.extend(self.date_field.clone());
         out
     }
 
-    /// One line for people: `"brass lanterns" · not "class" · Fri, Sat`.
-    pub fn summary(&self) -> String {
+    /// One line for people: `"brass lanterns" · not "class" · venue is Main
+    /// Hall · Fri, Sat`.
+    pub fn summary(&self, def: &Definition) -> String {
         let q = |v: &[String], join: &str| {
             v.iter()
                 .map(|p| format!("\"{p}\""))
@@ -127,6 +133,7 @@ impl Alert {
         if !self.none.is_empty() {
             parts.push(format!("not {}", q(&self.none, " or ")));
         }
+        parts.extend(self.conditions.iter().map(|c| condition_text(def, c)));
         if !self.days.is_empty() {
             let days: Vec<String> = self
                 .days
@@ -153,7 +160,7 @@ impl Alert {
     /// As a spec with field names, for Claude.
     pub fn describe(&self, def: &Definition) -> Value {
         let mut v = json!({ "id": self.id, "name": self.name, "label": self.label,
-            "summary": self.summary() });
+            "summary": self.summary(def) });
         for (k, list) in [("any", &self.any), ("all", &self.all), ("none", &self.none)] {
             if !list.is_empty() {
                 v[k] = json!(list);
@@ -166,6 +173,9 @@ impl Alert {
                     .map(|f| def.name_of(f))
                     .collect::<Vec<_>>()
             );
+        }
+        if !self.conditions.is_empty() {
+            v["where"] = model::conditions_json(&self.conditions, &|id| def.name_of(id));
         }
         if let Some(f) = &self.filler {
             v["filler"] = json!(f);
@@ -204,6 +214,9 @@ impl Alert {
         if let Some(f) = &self.filler
             && row.filler.as_deref() != Some(f.as_str())
         {
+            return false;
+        }
+        if !self.conditions.iter().all(|c| c.matches(def, &row.values)) {
             return false;
         }
         let value = |id: &str| {
@@ -262,6 +275,17 @@ impl Alert {
         }
         self.all.iter().all(has) && !self.none.iter().any(has)
     }
+}
+
+/// A condition for people: `venue is Main Hall`, `link isn't empty`.
+fn condition_text(def: &Definition, c: &Condition) -> String {
+    let is = if c.not { "isn't" } else { "is" };
+    let what = if c.equals.is_empty() {
+        "empty"
+    } else {
+        &c.equals
+    };
+    format!("{} {is} {what}", def.name_of(&c.field))
 }
 
 /// The names of `def`'s alerts `row` matches at `now`.
@@ -348,6 +372,12 @@ pub fn apply_spec(def: &Definition, a: &mut Alert, op: &Value) -> Result<(), Str
                 .collect::<Result<_, _>>()?,
         };
     }
+    if let Some(v) = op.get("where") {
+        a.conditions = model::parse_conditions(Some(v), model::MAX_CONDITIONS, &|n| {
+            field_of(def, n, "where")
+        })
+        .map_err(|e| format!("\"where\": {}", e.why))?;
+    }
     match op.get("filler") {
         None => {}
         Some(Value::Null) => a.filler = None,
@@ -404,6 +434,11 @@ pub fn apply_spec(def: &Definition, a: &mut Alert, op: &Value) -> Result<(), Str
             .first()
             .or(a.all.first())
             .cloned()
+            .or_else(|| {
+                let c = a.conditions.first()?;
+                let text = condition_text(def, c);
+                Some(text.chars().take(model::MAX_TITLE_CHARS).collect())
+            })
             .unwrap_or_else(|| "Every row".to_owned());
     }
     if a.name.chars().count() > model::MAX_TITLE_CHARS {
@@ -452,7 +487,7 @@ pub fn apply_spec(def: &Definition, a: &mut Alert, op: &Value) -> Result<(), Str
     Ok(())
 }
 
-/// `{op: add_alert, name?, any?, all?, none?, fields?, filler?, days?,
+/// `{op: add_alert, name?, any?, all?, none?, fields?, where?, filler?, days?,
 /// date_field?, within_days?, title?, body?, label?, app?, repeat?}`.
 pub fn add(def: &mut Definition, op: &Value, now: i64) -> Result<String, String> {
     if def.alerts.len() >= MAX_ALERTS {
@@ -465,6 +500,7 @@ pub fn add(def: &mut Definition, op: &Value, now: i64) -> Result<String, String>
         all: Vec::new(),
         none: Vec::new(),
         fields: Vec::new(),
+        conditions: Vec::new(),
         filler: None,
         days: Vec::new(),
         date_field: None,
@@ -691,7 +727,7 @@ pub fn channels(store: &Store, catalog: &Catalog) -> Vec<NotificationChannel> {
                     description: format!(
                         "When one of your {} matches {}",
                         def.title.to_lowercase(),
-                        a.summary()
+                        a.summary(&def)
                     ),
                     default_enabled: true,
                     importance: Importance::default(),
@@ -968,6 +1004,75 @@ mod tests {
     }
 
     #[test]
+    fn conditions_on_fields() {
+        let mut def = events();
+        let now = ts("2026-11-02T12:00:00");
+        // One condition alone names the alert; it is read back as given.
+        add(
+            &mut def,
+            &json!({"where": {"field": "venue", "equals": "", "not": true}}),
+            0,
+        )
+        .unwrap();
+        let a = def.alerts[0].clone();
+        assert_eq!(a.name, "venue isn't empty");
+        assert_eq!(a.summary(&def), "venue isn't empty");
+        assert_eq!(
+            a.describe(&def)["where"],
+            json!([{"field": "venue", "equals": "", "not": true}])
+        );
+        assert!(a.matches(&def, &row(json!({"f3": "Main Hall"})), now));
+        assert!(!a.matches(&def, &row(json!({"f1": "Jazz"})), now));
+        // With phrases, both must match.
+        add(
+            &mut def,
+            &json!({"any": ["jazz"], "where": [{"field": "venue", "equals": "Main Hall"}]}),
+            0,
+        )
+        .unwrap();
+        let a = def.alerts[1].clone();
+        assert_eq!(a.name, "jazz");
+        assert_eq!(a.summary(&def), "\"jazz\" · venue is Main Hall");
+        assert!(a.matches(
+            &def,
+            &row(json!({"f1": "Jazz night", "f3": "Main Hall"})),
+            now
+        ));
+        assert!(!a.matches(&def, &row(json!({"f1": "Jazz night", "f3": "Attic"})), now));
+        assert!(!a.matches(&def, &row(json!({"f1": "Quiz", "f3": "Main Hall"})), now));
+        // It is stored by field id and survives a round trip; an alert
+        // stored before conditions has none.
+        let stored = serde_json::to_value(&a).unwrap();
+        assert_eq!(
+            stored["where"],
+            json!([{"field": "f3", "equals": "Main Hall"}])
+        );
+        assert_eq!(serde_json::from_value::<Alert>(stored.clone()).unwrap(), a);
+        let mut old = stored;
+        old.as_object_mut().unwrap().remove("where");
+        let old: Alert = serde_json::from_value(old).unwrap();
+        assert!(old.conditions.is_empty());
+        assert!(serde_json::to_value(&old).unwrap().get("where").is_none());
+        // An edit that leaves it out keeps it; null clears it.
+        let id = a.id.clone();
+        update(&mut def, &json!({"alert": id, "any": ["quiz"]})).unwrap();
+        assert_eq!(def.alerts[1].conditions.len(), 1);
+        update(&mut def, &json!({"alert": id, "where": null})).unwrap();
+        assert!(def.alerts[1].conditions.is_empty());
+        // A field it reads can't go, and a bad condition is refused.
+        def.fields[2].removed_at = Some(1);
+        assert!(check(&def).unwrap_err().contains("venue"));
+        for bad in [
+            json!({"where": [{"field": "nope", "equals": "x"}]}),
+            json!({"where": [{"field": "title"}]}),
+            json!({"where": [{"field": "title", "equals": "x", "not": "yes"}]}),
+        ] {
+            let e = add(&mut def, &bad, 0).unwrap_err();
+            assert!(e.starts_with("\"where\""), "{bad}: {e}");
+        }
+    }
+
+    #[test]
     fn phrases_days_windows_and_the_past() {
         let mut def = events();
         add(
@@ -984,7 +1089,7 @@ mod tests {
             "the first datetime field"
         );
         assert_eq!(
-            a.summary(),
+            a.summary(&def),
             "\"Brass Lanterns\" or \"house team\" · not \"class\" · Fri · within 7 days"
         );
         let fri = row(
