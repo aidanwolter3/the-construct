@@ -966,9 +966,10 @@ where
 /// "CW: " + the warning, unless the author already wrote a "CW" word.
 pub fn content_warning_label(text: &str) -> String {
     let t = text.trim();
-    let prefixed = t.len() >= 2
-        && t[..2].eq_ignore_ascii_case("cw")
-        && t[2..].chars().next().is_none_or(|c| !c.is_alphanumeric());
+    // Byte 2 may be inside the first character ("⚠", "食").
+    let prefixed = t.split_at_checked(2).is_some_and(|(start, rest)| {
+        start.eq_ignore_ascii_case("cw") && !rest.starts_with(char::is_alphanumeric)
+    });
     if prefixed {
         t.to_owned()
     } else {
@@ -1832,6 +1833,9 @@ mod label_tests {
         assert_eq!(content_warning_label(" cw: spiders "), "cw: spiders");
         assert_eq!(content_warning_label("CW"), "CW");
         assert_eq!(content_warning_label("Cwtch"), "CW: Cwtch");
+        for t in ["⚠️ food", "食べ物", "é", "c", ""] {
+            assert_eq!(content_warning_label(t), format!("CW: {t}"));
+        }
     }
 }
 
