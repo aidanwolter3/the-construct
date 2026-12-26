@@ -55,6 +55,8 @@ enum Answer {
     Data,
     /// The sign-in is gone upstream.
     Stale,
+    /// It panics over what it read.
+    Panic,
 }
 
 /// A configurable source: one feed `all`, `POST /v1/<name>/act`, `GET
@@ -157,6 +159,7 @@ impl Source for Src {
                     data.queries.insert(format!("{}:all", self.name), vec![uri]);
                     Hydration::Data(data)
                 }
+                Answer::Panic => panic!("a post the source can't read"),
                 Answer::Stale => Hydration::StaleSession(WorkspaceSpec {
                     version: "1.0.0".into(),
                     workspace: protocol::UiNode::Unknown(Value::Null),
@@ -391,6 +394,20 @@ async fn a_stale_sign_in_of_one_feed_is_handled_like_before() {
     let (status, body) = drawn(&pod, &id, Some("pinned")).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["entities"]["a://1"]["from"], "a");
+}
+
+/// A feed that panics is skipped and recorded, as one that fails is: the
+/// layout's other feeds are served.
+#[tokio::test]
+async fn a_feed_that_panics_takes_only_itself_down() {
+    let (pod, id) = composed(Answer::Panic).await;
+    pod.store()
+        .transaction(|tx| open_session_on(tx, &session_hash("good"), "test", 86_400))
+        .unwrap();
+    let (status, body) = drawn(&pod, &id, Some("good")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["entities"]["a://1"]["from"], "a");
+    assert_eq!(body["entities"]["core://sources/b"]["error"], "error 500");
 }
 
 async fn sse_text(body: &mut Body, wait: Duration) -> String {

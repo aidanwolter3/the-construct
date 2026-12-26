@@ -946,6 +946,8 @@ pub(crate) async fn compose(
     caller: &Caller,
     req: &RequestCtx,
 ) -> Result<protocol::DataBundle, Box<Response>> {
+    use futures_util::FutureExt;
+    use std::panic::AssertUnwindSafe;
     let started = std::time::Instant::now();
     let runs = feeds.iter().map(|(source, feed)| async move {
         let (adapter, manifest) = state.catalog.source(source)?;
@@ -955,7 +957,18 @@ pub(crate) async fn compose(
             return None;
         }
         let t = std::time::Instant::now();
-        let answer = adapter.feed(state, feed, req).await;
+        // A feed reads what others wrote: a panic over one post is that
+        // feed's failure, not the whole screen's.
+        let answer = AssertUnwindSafe(async { adapter.feed(state, feed, req).await })
+            .catch_unwind()
+            .await
+            .unwrap_or_else(|_| {
+                tracing::error!(source, feed, "a feed panicked");
+                Hydration::Error(json_error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({ "error": "feed_failed", "source": source, "feed": feed }),
+                ))
+            });
         Some((
             adapter.name(),
             manifest.sign_in,
