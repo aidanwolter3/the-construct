@@ -1025,7 +1025,7 @@ pub fn alert_record(def: &Definition, a: &crate::alerts::Alert) -> EntityRecord 
         ("id", json!(a.id)),
         ("uri", json!(alert_uri(&def.name, &a.id))),
         ("name", json!(a.name)),
-        ("summary", json!(a.summary())),
+        ("summary", json!(a.summary(def))),
         ("filler_id", json!(a.filler.clone().unwrap_or_default())),
     ] {
         e.insert(k.to_owned(), v);

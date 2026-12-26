@@ -454,7 +454,7 @@ async fn a_repeating_alert_notifies_each_time_a_row_comes_back_into_a_match() {
             {"name": "price_now", "type": "number", "optional": true},
             {"name": "deal", "type": "text", "optional": true, "compute": {"kind": "expr",
              "expr": "entity.price_now ? (entity.price_now * 100 <= entity.price * 85 ? \"Deal\" : \"\") : \"\""}}],
-        "alerts": [{"name": "Deals", "any": ["deal"], "fields": ["deal"], "repeat": true}]}),
+        "alerts": [{"name": "Deals", "where": {"field": "deal", "equals": "", "not": true}, "repeat": true}]}),
     )
     .await;
     ok(

@@ -386,7 +386,7 @@ fn shopping_set() -> KitSet {
                     json!({ "op": "add_field", "name": "back", "type": "text", "optional": true,
                         "compute": { "kind": "expr", "expr": "entity.watch ? entity.was_out ? entity.stock_now : \"\" : \"\"" } }),
                     json!({ "op": "add_alert", "name": "Price drops", "label": "Price drops",
-                        "any": ["under your target", "down from", "lowest since"], "fields": ["deal"],
+                        "where": { "field": "deal", "equals": "", "not": true },
                         "title": "{product}: {price_text}", "body": "{deal} at {store}.", "repeat": true }),
                     json!({ "op": "add_alert", "name": "Back in stock", "label": "Back in stock",
                         "all": ["in stock"], "fields": ["back"],

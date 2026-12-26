@@ -597,8 +597,9 @@ so change a site with `set_filler` and its id rather than removing and adding it
   untrusted envelopes and a stripping grant's previews (decision [`mcp-grants`](decisions/mcp-grants.md)), since a
   person's write that computes a field again clears its record. The Agents source starts runs only from rows a person
   wrote (decision [`agents-cap-v3`](decisions/agents-cap-v3.md), issue #243).
-- **Alerts** notify once when a row matches: `any` / `all` / `none` phrases, a filler, days of the week, a window on a
-  date field. Rows are served with `alert_matched` and `alert_names`. With `repeat: true` a row that stops matching
+- **Alerts** notify once when a row matches: `any` / `all` / `none` phrases, `where` (a view's conditions: `{"field":
+  "deal", "equals": "", "not": true}` is a field that is set; decision [`alerts-take-where`](decisions/alerts-take-where.md)),
+  a filler, days of the week, a window on a date field. Rows are served with `alert_matched` and `alert_names`. With `repeat: true` a row that stops matching
   is forgotten (its notification removed), so it notifies again the next time it matches (a deal field an `expr` fills from today's price).
 
 | A layout uses | |
