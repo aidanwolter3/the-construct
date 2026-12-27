@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 
 use axum::http::StatusCode;
-use pod_core::layouts::{self as pod_layouts, SourceUse};
+use pod_core::layouts as pod_layouts;
 use pod_core::mcp::{Access, untrusted};
 use pod_core::{BoxFuture, Pod};
 use serde_json::{Map, Value, json};
@@ -431,40 +431,60 @@ fn missing(name: &str) -> Value {
             "detail": "list_collections lists them; define_collection makes one" })
 }
 
-/// The layouts that use collection `name`: `(layout id, title, version)` of
-/// each one whose element binds it (its query key, a row URI or a data
-/// path).
-fn users(apps: &[SourceUse], name: &str) -> Vec<Value> {
-    let key = db::query_key(name);
-    let scheme = format!("collections://{name}/");
-    let route = format!("/v1/collections/{name}/");
-    // Not by feeds: every layout reports home's (decision `layouts-not-apps`).
-    // A layout bound two ways is listed once.
-    let mut seen = std::collections::BTreeSet::new();
-    apps.iter()
-        .filter(|u| {
-            let text = u.node.to_string();
-            text.contains(&format!("\"{key}\"")) || text.contains(&scheme) || text.contains(&route)
+/// The layouts that use each collection of `names`: `(layout id, title,
+/// version)` of each one whose element binds it (its query key, a row URI or
+/// a data path).
+fn users(
+    conn: &rusqlite::Connection,
+    names: &[&str],
+) -> rusqlite::Result<HashMap<String, Vec<Value>>> {
+    let marks: Vec<[String; 3]> = names
+        .iter()
+        .map(|n| {
+            [
+                format!("\"{}\"", db::query_key(n)),
+                format!("collections://{n}/"),
+                format!("/v1/collections/{n}/"),
+            ]
         })
-        .filter(|u| seen.insert(u.layout.id.clone()))
-        .map(|u| json!({ "layout": u.layout.id, "title": u.layout.title, "version": u.version }))
-        .collect()
+        .collect();
+    let mut out: HashMap<String, Vec<Value>> = HashMap::new();
+    // Not by feeds: every layout reports home's (decision `layouts-not-apps`).
+    pod_layouts::each_layout_with_source(conn, NAME, |u| {
+        let text = u.node.to_string();
+        for (n, marks) in names.iter().zip(&marks) {
+            if !marks.iter().any(|m| text.contains(m)) {
+                continue;
+            }
+            let users = out.entry((*n).to_owned()).or_default();
+            // A layout bound two ways is listed once.
+            if !users.iter().any(|x| x["layout"] == u.layout.id.as_str()) {
+                users.push(
+                    json!({ "layout": u.layout.id, "title": u.layout.title, "version": u.version }),
+                );
+            }
+        }
+        Ok(())
+    })?;
+    Ok(out)
 }
 
 async fn list(pod: &Pod) -> Result<Value, Value> {
     let (out, deleted) = pod
         .blocking(move |s| {
-            let apps = pod_layouts::layouts_with_source(s, NAME)?;
             s.with_conn(|c| {
                 let others = db::defs_by_name(c)?;
-                let live = db::all_defs(c)?
+                let live = db::all_defs(c)?;
+                let names: Vec<&str> = live.iter().map(|(_, d)| d.name.as_str()).collect();
+                let mut used_by = users(c, &names)?;
+                let live = live
                     .into_iter()
                     .map(|(version, def)| {
                         let rows = db::all_rows(c, &def.name, false)?.len();
                         Ok(json!({
                             "name": def.name, "title": def.title, "version": version, "rows": rows,
                             "fields": def.live_fields().map(|f| def.describe_field(f, &others)).collect::<Vec<_>>(),
-                            "used_by": users(&apps, &def.name),
+                            "used_by": used_by.remove(&def.name).unwrap_or_default(),
                         }))
                     })
                     .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -1003,7 +1023,6 @@ async fn describe(pod: &Pod, args: &Value) -> Result<Value, Value> {
     let lookup = name.clone();
     let found = pod
         .blocking(move |s| {
-            let apps = pod_layouts::layouts_with_source(s, NAME)?;
             s.with_conn(|c| {
                 let Some((latest, def)) = db::latest_def(c, &lookup)? else {
                     return Ok(None);
@@ -1049,7 +1068,7 @@ async fn describe(pod: &Pod, args: &Value) -> Result<Value, Value> {
                     (aside, computed, lookups, others, (def.clone(), fill_state)),
                     db::def_history(c, &lookup, 20)?,
                     db::recent_edits(c, &lookup)?,
-                    users(&apps, &lookup),
+                    users(c, &[&lookup])?.remove(&lookup).unwrap_or_default(),
                 )))
             })
         })
@@ -1670,7 +1689,11 @@ fn construct_commit(
     if feeds.is_empty() {
         return Ok(Ok((versions, moved)));
     }
-    for l in cwrite::live_layouts(tx)? {
+    let mut broken = None;
+    cwrite::each_live_layout(tx, |l| {
+        if broken.is_some() {
+            return Ok(());
+        }
         if let Err(e) = crate::bindings::check(&l.node, &feeds, defs) {
             // Only what this change breaks: a layout broken already (a core
             // layout a deploy moved ahead of a kit's collections, decision
@@ -1678,11 +1701,15 @@ fn construct_commit(
             // only its first break, so a change mending one of several would
             // seem to cause the next.
             if crate::bindings::check(&l.node, &feeds, before).is_err() {
-                continue;
+                return Ok(());
             }
             let edited = versions.iter().any(|(a, _)| *a == l.name);
-            return Ok(Err(breaks_layout(&l.name, &l.title, edited, &e)));
+            broken = Some(breaks_layout(&l.name, &l.title, edited, &e));
         }
+        Ok(())
+    })?;
+    if let Some(b) = broken {
+        return Ok(Err(b));
     }
     Ok(Ok((versions, moved)))
 }
@@ -2010,15 +2037,16 @@ async fn delete(pod: &Pod, caps: Caps, args: &Value) -> Result<Value, Value> {
             ),
         ));
     }
-    let (apps, others) = pod
+    let lookup = name.clone();
+    let (used_by, others) = pod
         .blocking(move |s| {
-            let apps = pod_layouts::layouts_with_source(s, NAME)?;
-            let others = s.with_conn(db::defs_by_name)?;
-            Ok((apps, others))
+            s.with_conn(|c| {
+                let used_by = users(c, &[&lookup])?.remove(&lookup).unwrap_or_default();
+                Ok((used_by, db::defs_by_name(c)?))
+            })
         })
         .await
         .map_err(db_err)?;
-    let used_by = users(&apps, &name);
     if !used_by.is_empty() {
         let titles: Vec<String> = used_by
             .iter()
