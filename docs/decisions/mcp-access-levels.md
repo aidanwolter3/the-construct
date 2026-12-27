@@ -213,3 +213,16 @@ write check now draws every element the inputs of a moved name are passed on to,
 (`construct::adopted::Walk`), and reads both the outward actions and the sites there. What an element reaches by itself,
 through what it binds itself too, is still its own write's; a write whose inputs reach more than 500 element
 instances is refused.
+
+Since then too (2026-12-27, security audit): a definition writes into rows too, and nobody asked whose it was. With
+`apply_change`, an `edit` connection could give the linked tasks collection's `notes` a default of its own words and
+`status` the default `queued` (or an expression, or an action with those literals), and the owner's next task, which
+counts as the owner's, started an agent run with them. A definition now keeps who set each field's default, each
+field's compute and each action (`model::Definition::sign`, on every write of a definition: what a call below
+`outward` changes is Claude's, what a person or an `outward` call changes is theirs, the rest keeps its mark;
+restoring an older version is such a write too). A value a row reads from Claude's default, what Claude's expression or model prompt
+computes and what an action of Claude's writes as a literal count as Claude's (`db::writer_of`), whoever wrote the
+row, so they start no run and exports mark them. What the owner writes over a default is the owner's; a field Claude
+computes stays Claude's until its compute is changed with `outward` access. Considered: refusing such changes below
+`outward` on the linked collection only, which would need Collections to ask Agents, would miss a value copied there
+from another collection, and would stop harmless edits. Definitions changed before this keep no mark.
