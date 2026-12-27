@@ -616,7 +616,7 @@ pub fn publish(pod: &Pod, moved: &[(String, i64)]) {
 }
 
 /// A layout as clients draw it: what checks of the pod's data read on a
-/// switched pod ([`live_layouts`]).
+/// switched pod ([`each_live_layout`]).
 #[derive(Debug, Clone)]
 pub struct LiveLayout {
     /// Its name (a pod layout's id, or `@core/<layout>`).
@@ -630,60 +630,79 @@ pub struct LiveLayout {
     pub node: Value,
 }
 
-/// Every layout of a switched pod as clients draw it: each one home
+/// The most layouts [`each_live_layout`] visits (one bound two ways is two).
+const MAX_LIVE: usize = 10_000;
+/// The most bytes of bindings [`each_live_layout`] remembers.
+const MAX_LIVE_BINDS: usize = 16 << 20;
+
+/// Hand `f` every layout of a switched pod as clients draw it: each one home
 /// reaches (breadth first, bound as the engine binds it), then each of the
 /// pod's layouts home doesn't reach, unbound. A layout bound two ways is
-/// listed for each. Elements that can't be materialized are left out.
-pub fn live_layouts(conn: &Connection) -> rusqlite::Result<Vec<LiveLayout>> {
+/// visited for each. Elements that can't be materialized are left out.
+///
+/// One at a time, never as a list: home may bind one large layout in
+/// thousands of ways, so all of them at once can be more than the server's
+/// memory (decision `pod-storage-limits`). Keep what `f` finds, not nodes.
+pub fn each_live_layout(
+    conn: &Connection,
+    mut f: impl FnMut(LiveLayout) -> rusqlite::Result<()>,
+) -> rusqlite::Result<()> {
     let objects = ConnObjects::new(conn);
-    let mut out = Vec::new();
-    let mut seen = BTreeSet::new();
     let mut named = BTreeSet::new();
     let mut queue = VecDeque::new();
-    if let Some(h) = cstore::name(conn, crate::HOME_APP)? {
+    // What was queued, each once.
+    let mut seen = BTreeSet::new();
+    let mut held = 0;
+    let mut first = |el: &str, inputs: &Map<String, Value>| {
+        let id = construct_elements::instance_id(el, inputs);
+        if seen.len() >= MAX_LIVE || held + id.len() > MAX_LIVE_BINDS || seen.contains(&id) {
+            return false;
+        }
+        held += id.len();
+        seen.insert(id)
+    };
+    if let Some(h) = cstore::name(conn, crate::HOME_APP)?
+        && first(&h, &Map::new())
+    {
         queue.push_back((crate::HOME_APP.to_owned(), h, Map::new()));
     }
     // Then the layouts home doesn't reach (opened by name), unbound.
     let mut unreached = false;
     loop {
         while let Some((name, el, inputs)) = queue.pop_front() {
-            if seen.len() > 10_000 {
-                break;
-            }
-            if !seen.insert(construct_elements::instance_id(&el, &inputs)) {
-                continue;
-            }
             let Some(v) = objects.object(&el) else {
                 continue;
             };
             let Ok(m) = construct_elements::materialize_with(&objects, &el, &inputs) else {
                 continue;
             };
-            for e in &m.edges {
-                if let Some(t) = &e.el {
-                    queue.push_back((e.name.clone(), t.clone(), e.bind.clone()));
+            for e in m.edges {
+                if let Some(t) = e.el
+                    && first(&t, &e.bind)
+                {
+                    queue.push_back((e.name, t, e.bind));
                 }
             }
             named.insert(name.clone());
-            out.push(LiveLayout {
+            f(LiveLayout {
                 version: cstore::last_seq(conn, &name)?,
                 title: v["title"].as_str().unwrap_or("").to_owned(),
                 icon: v["icon"].as_str().unwrap_or("").to_owned(),
                 name,
                 node: m.node,
-            });
+            })?;
         }
         if unreached {
             break;
         }
         unreached = true;
         for (name, h) in cstore::names(conn)? {
-            if super::is_layout_name(&name) && !named.contains(&name) {
+            if super::is_layout_name(&name) && !named.contains(&name) && first(&h, &Map::new()) {
                 queue.push_back((name, h, Map::new()));
             }
         }
     }
-    Ok(out)
+    Ok(())
 }
 
 /// A layout element as written: its node normalized, its title and icon.
@@ -1005,9 +1024,14 @@ fn new_hosts(
     // component is one it moved), each as written: drawn with the inputs a
     // moved name binds, a screen shows what this write passed it, which
     // the moved name's own walk found above.
-    for l in live_layouts(conn)? {
-        if !first.contains_key(l.name.as_str())
-            && let Some(id) = cstore::name(conn, &l.name)?
+    let mut screens = BTreeSet::new();
+    each_live_layout(conn, |l| {
+        screens.insert(l.name);
+        Ok(())
+    })?;
+    for name in screens {
+        if !first.contains_key(name.as_str())
+            && let Some(id) = cstore::name(conn, &name)?
         {
             known.extend(written(&id));
         }

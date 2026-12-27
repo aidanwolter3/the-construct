@@ -516,9 +516,10 @@ pub fn hosts_in(v: &Value) -> BTreeSet<String> {
 /// name and the pod fetches from for it (`crate::grant::for_call`).
 pub fn screen_hosts(conn: &Connection) -> rusqlite::Result<BTreeSet<String>> {
     let mut calls = Calls::default();
-    for l in write::live_layouts(conn)? {
+    write::each_live_layout(conn, |l| {
         collect_calls(&l.node, &mut calls);
-    }
+        Ok(())
+    })?;
     Ok(calls.hosts)
 }
 
@@ -551,9 +552,10 @@ pub fn screen_nav(conn: &Connection) -> rusqlite::Result<crate::grant::Nav> {
         }
     }
     let mut nav = crate::grant::Nav::default();
-    for l in write::live_layouts(conn)? {
+    write::each_live_layout(conn, |l| {
         walk(&l.node, &mut nav);
-    }
+        Ok(())
+    })?;
     Ok(nav)
 }
 
@@ -977,9 +979,11 @@ pub fn stage(
     let mut failing = failing_of(conn, walk_id.as_deref()).map_err(store_err)?;
     if failing.endpoint.is_some() {
         let mut known = Calls::default();
-        for l in write::live_layouts(conn).map_err(store_err)? {
+        write::each_live_layout(conn, |l| {
             collect_calls(&l.node, &mut known);
-        }
+            Ok(())
+        })
+        .map_err(store_err)?;
         failing.known = known.endpoints;
     }
     let root = home_hash(conn)?;

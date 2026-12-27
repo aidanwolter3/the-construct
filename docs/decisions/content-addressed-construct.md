@@ -189,7 +189,7 @@ read the old tables' stale copies.
   change's transaction: a field and the layouts using it change together or not at all. `base_version` is the
   name's history seq (`get_layout`'s `version`); the answer's `apps[].version` is the new seq.
 - **The check reads the construct.** Every layout is checked against the new definitions as clients draw it
-  (`construct::write::live_layouts`): each one home reaches, materialized with the inputs its first use site binds
+  (`construct::write::each_live_layout`): each one home reaches, materialized with the inputs its first use site binds
   (so a shelf bound to `collection:books` is checked against `books`), then the pod's layouts home doesn't reach,
   unbound, all with home's feeds. It runs after the edits, inside the transaction. `custom::apps_using` answers
   the same on a switched pod, so `describe_collection`'s and `list_collections`' `used_by` and
