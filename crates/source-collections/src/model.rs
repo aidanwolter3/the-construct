@@ -146,6 +146,14 @@ pub struct Field {
     /// Its data was purged (after the window): it can't come back.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub purged: bool,
+    /// Claude set its default below outward access
+    /// ([`Definition::sign`]): a row that reads it reads Claude's words.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub claude_default: bool,
+    /// Claude set its compute below outward access: what it computes is
+    /// Claude's.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub claude_compute: bool,
 }
 
 /// How a `lookup` compute matches a rule's key against the input.
@@ -640,6 +648,34 @@ pub struct System {
 }
 
 impl Definition {
+    /// Record who set each field's default and compute and each action
+    /// (decision `mcp-access-levels`): what differs from `before` (the
+    /// definition this one replaces; none: a new collection) is Claude's
+    /// when `claude` (a call below outward access), else a person's; what
+    /// stays the same keeps its mark. Whatever marks `self` came with (an
+    /// older version's) don't count.
+    pub fn sign(&mut self, before: Option<&Definition>, claude: bool) {
+        for f in &mut self.fields {
+            let old = before.and_then(|b| b.by_id(&f.id));
+            f.claude_default = match old {
+                Some(o) if o.default == f.default => o.claude_default,
+                _ => claude && f.default.is_some(),
+            };
+            f.claude_compute = match old {
+                Some(o) if o.compute == f.compute => o.claude_compute,
+                _ => claude && !f.compute.is_empty(),
+            };
+        }
+        for a in &mut self.actions {
+            let old = before.and_then(|b| b.actions.iter().find(|o| o.name == a.name));
+            let same = old.filter(|o| {
+                a.claude = o.claude;
+                **o == *a
+            });
+            a.claude = same.map_or(claude, |o| o.claude);
+        }
+    }
+
     /// Whether field `a` comes before field `b` in the definition (the
     /// order computes run in).
     pub fn comes_before(&self, a: &str, b: &str) -> bool {
@@ -1944,6 +1980,8 @@ pub fn parse_field(spec: &Value, id: String, max_chars: usize) -> Result<Field, 
         compute: Vec::new(),
         removed_at: None,
         purged: false,
+        claude_default: false,
+        claude_compute: false,
     };
     set_options(&mut field, spec.get("options"))?;
     set_ref(&mut field, spec.get("collection"))?;

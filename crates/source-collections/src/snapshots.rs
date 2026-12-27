@@ -160,7 +160,8 @@ pub fn take(
         // value from other rows, as a lookup's copy does.
         let writers = db::row_writers(tx, &def.name, &row.id)?;
         let from = |here: &str| {
-            db::writer_of(def, &writers, here).unwrap_or_else(|| db::WRITER_DERIVED.to_owned())
+            db::writer_of(def, &row.values, &writers, here)
+                .unwrap_or_else(|| db::WRITER_DERIVED.to_owned())
         };
         let derived = Some(db::WRITER_DERIVED);
         let (link_id, day_id) = (link.id.clone(), day.id.clone());

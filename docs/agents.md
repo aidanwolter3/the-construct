@@ -241,6 +241,9 @@ and optional text fields `run_id`, `session_id`, `workspace`, `stage` and `diagn
   the name a run reads (an old name of a renamed field counts), and text from other rows is theirs (issue #289): a
   lookup, count or rollup ("a value from other rows"), an expression over such a field, and an action's copy of a
   row a filler or a model wrote.
+  A default, an expression or an action's literal that Claude set below outward access counts as Claude's too, whoever
+  adds the row (decision [`mcp-access-levels`](decisions/mcp-access-levels.md)): write the field yourself, or have its
+  default or compute set with outward access.
 - a row that becomes `queued` sends `start_run` once: `work_item_id` the row's id, `origin: task`, its title, its
   title and notes as the prompt (the runner adds its own preamble), its `workspace` (else the linked default), its
   `model` and `max_runtime_min` fields when it has them (else the link's), and a `request_id` stored before sending

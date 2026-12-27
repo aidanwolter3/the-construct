@@ -273,7 +273,7 @@ fn tasks(
                     .iter()
                     .filter_map(|name| {
                         let f = def.field(name)?;
-                        let w = cdb::writer_of(&def, &row_writers, &f.id)?;
+                        let w = cdb::writer_of(&def, &r.values, &row_writers, &f.id)?;
                         Some(((*name).to_owned(), w))
                     })
                     .collect();

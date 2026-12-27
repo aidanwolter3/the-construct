@@ -472,7 +472,7 @@ fn resolve(
         true,
     ) = (lookup, hops < MAX_HOPS)
     else {
-        return Ok(db::writer_beyond(def, writers, id, kept));
+        return Ok(db::writer_beyond(def, row, writers, id, kept));
     };
     // A record other than the lookup's own (a model's or Claude's hand
     // edit of the field) is that writer's.

@@ -859,6 +859,7 @@ async fn define(pod: &Pod, adapter: &CollectionsAdapter, args: &Value) -> Result
     model::check_lookups(&def, &with_new)
         .map_err(|e| json!({ "error": "invalid_definition", "detail": e, "status": 400 }))?;
     let note = note_arg(args, "Created");
+    def.sign(None, db::current_writer().is_some());
     let stored = def.clone();
     let rules = created.clone();
     let version = refusable(pod, move |tx| {
@@ -1695,7 +1696,7 @@ async fn commit(
     caps: crate::Caps,
     name: &str,
     base: i64,
-    planned: Planned,
+    mut planned: Planned,
     args: &Value,
     note: String,
 ) -> Result<Value, Value> {
@@ -1722,6 +1723,10 @@ async fn commit(
     let mut new_defs: HashMap<String, Definition> =
         defs.into_iter().map(|(_, d)| (d.name.clone(), d)).collect();
     let before = new_defs.clone();
+    // Who set what the definition writes into rows.
+    planned
+        .def
+        .sign(before.get(name), db::current_writer().is_some());
     new_defs.insert(name.to_owned(), planned.def.clone());
     for d in &planned.created {
         new_defs.insert(d.name.clone(), d.clone());
@@ -2753,14 +2758,18 @@ fn own_state(def: Option<&Definition>, state: &Value) -> Value {
 async fn export(pod: &Pod, args: &Value) -> Result<Value, Value> {
     let name = str_arg(args, "collection")?.to_owned();
     let lookup = name.clone();
-    let (out, def, writers) = pod
+    let (out, def, writers, values) = pod
         .blocking(move |s| {
             s.with_conn(|c| {
                 let Some(out) = crate::export(c, &lookup, pod_core::util::now_secs())? else {
                     return Ok(None);
                 };
                 let def = db::latest_def(c, &lookup)?.map(|(_, d)| d);
-                Ok(Some((out, def, db::field_writers(c, &lookup)?)))
+                let values = db::all_rows(c, &lookup, true)?
+                    .into_iter()
+                    .map(|r| (r.id, r.values))
+                    .collect();
+                Ok(Some((out, def, db::field_writers(c, &lookup)?, values)))
             })
         })
         .await
@@ -2768,7 +2777,7 @@ async fn export(pod: &Pod, args: &Value) -> Result<Value, Value> {
         .ok_or_else(|| missing(&name))?;
     let mut out = out;
     if let Some(def) = def {
-        mark_written(&mut out, &def, &writers);
+        mark_written(&mut out, &def, &writers, &values);
     }
     Ok(out)
 }
@@ -2777,17 +2786,24 @@ async fn export(pod: &Pod, args: &Value) -> Result<Value, Value> {
 /// untrusted envelope naming the writer (`filler:<id>`, `model`, `derived`, `notification`;
 /// issue #439): the store records who wrote each field
 /// ([`db::note_writes`]), and a computed field is its sources' writer's
-/// ([`db::writer_of`]), so only a person's values stay plain.
+/// ([`db::writer_of`]), so only a person's values stay plain. `values`: each
+/// row's own, by field id, as the export fills an empty field's default in.
 fn mark_written(
     out: &mut Value,
     def: &Definition,
     writers: &std::collections::HashMap<String, std::collections::BTreeMap<String, String>>,
+    values: &HashMap<String, Map<String, Value>>,
 ) {
     let Some(rows) = out["rows"].as_array_mut() else {
         return;
     };
     let none = std::collections::BTreeMap::new();
+    let empty = Map::new();
     for row in rows {
+        let own = row["id"]
+            .as_str()
+            .and_then(|id| values.get(id))
+            .unwrap_or(&empty);
         let w = row["id"]
             .as_str()
             .and_then(|id| writers.get(id))
@@ -2797,7 +2813,7 @@ fn mark_written(
             continue;
         };
         for f in &def.fields {
-            let Some(writer) = db::writer_of(def, &w, &f.id) else {
+            let Some(writer) = db::writer_of(def, own, &w, &f.id) else {
                 continue;
             };
             if let Some(v) = values.get_mut(&f.name) {
