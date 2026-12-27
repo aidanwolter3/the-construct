@@ -11,6 +11,10 @@
 //! - `*` multiplies numbers; `<`, `<=`, `>` and `>=` compare two numbers,
 //!   or two texts in order (so `YYYY-MM-DD` dates compare as dates), and
 //!   answer `true` or `false` (decision `research-per-row`);
+//! - `==` and `!=` compare two values as a `where` condition does, as text
+//!   (`true` is `"true"`, `5` is `"5"`, an empty value is `""`), and `&&`
+//!   and `||` join two tests, answering `true` or `false` (the second isn't
+//!   read when the first decides), decision `expr-equality`;
 //! - parentheses group, and ternaries may nest;
 //! - `money(x)` writes a number as a price: `$98`, `$28.50`, `$1,299.95`
 //!   (whole amounts without cents, others with two; empty for an empty
@@ -39,8 +43,12 @@ pub enum Expr {
     Add(Box<Expr>, Box<Expr>),
     Sub(Box<Expr>, Box<Expr>),
     Mul(Box<Expr>, Box<Expr>),
-    /// A comparison: `<`, `<=`, `>` or `>=`.
+    /// A comparison: `<`, `<=`, `>`, `>=`, `==` or `!=`.
     Cmp(Cmp, Box<Expr>, Box<Expr>),
+    /// `a && b`: whether both are true.
+    And(Box<Expr>, Box<Expr>),
+    /// `a || b`: whether either is true.
+    Or(Box<Expr>, Box<Expr>),
     Cond(Box<Expr>, Box<Expr>, Box<Expr>),
     /// `money(x)`: a number as a price.
     Money(Box<Expr>),
@@ -53,6 +61,8 @@ pub enum Cmp {
     Le,
     Gt,
     Ge,
+    Eq,
+    Ne,
 }
 
 impl Cmp {
@@ -62,6 +72,8 @@ impl Cmp {
             Cmp::Le => "<=",
             Cmp::Gt => ">",
             Cmp::Ge => ">=",
+            Cmp::Eq => "==",
+            Cmp::Ne => "!=",
         }
     }
 
@@ -72,6 +84,8 @@ impl Cmp {
             Cmp::Le => o != Greater,
             Cmp::Gt => o == Greater,
             Cmp::Ge => o != Less,
+            Cmp::Eq => o == Equal,
+            Cmp::Ne => o != Equal,
         }
     }
 }
@@ -86,6 +100,8 @@ enum Tok {
     Minus,
     Star,
     Compare(Cmp),
+    And,
+    Or,
     Question,
     Colon,
     Open,
@@ -100,6 +116,14 @@ fn lex(s: &str) -> Result<Vec<Tok>, String> {
         let c = b[i];
         match c {
             b' ' | b'\t' | b'\n' | b'\r' => i += 1,
+            b'!' | b'=' if b.get(i + 1) == Some(&b'=') => {
+                out.push(Tok::Compare(if c == b'=' { Cmp::Eq } else { Cmp::Ne }));
+                i += 2;
+            }
+            b'&' | b'|' if b.get(i + 1) == Some(&c) => {
+                out.push(if c == b'&' { Tok::And } else { Tok::Or });
+                i += 2;
+            }
             b'!' => (out.push(Tok::Bang), i += 1).1,
             b'+' => (out.push(Tok::Plus), i += 1).1,
             b'-' => (out.push(Tok::Minus), i += 1).1,
@@ -168,7 +192,7 @@ fn lex(s: &str) -> Result<Vec<Tok>, String> {
             }
             _ => {
                 return Err(format!(
-                    "'{}' is not part of the expression language (entity.<field>, literals, !, +, -, *, < <= > >=, ? :, parentheses)",
+                    "'{}' is not part of the expression language (entity.<field>, literals, !, +, -, *, < <= > >=, == !=, && ||, ? :, parentheses)",
                     s[i..].chars().next().unwrap_or(' ')
                 ));
             }
@@ -217,7 +241,7 @@ impl Parser {
 
     fn expr(&mut self) -> Result<Expr, String> {
         self.deeper()?;
-        let cond = self.compare()?;
+        let cond = self.or()?;
         let out = if self.eat(&Tok::Question) {
             let then = self.expr()?;
             if !self.eat(&Tok::Colon) {
@@ -230,6 +254,22 @@ impl Parser {
         };
         self.depth -= 1;
         Ok(out)
+    }
+
+    fn or(&mut self) -> Result<Expr, String> {
+        let mut left = self.and()?;
+        while self.eat(&Tok::Or) {
+            left = Expr::Or(Box::new(left), Box::new(self.and()?));
+        }
+        Ok(left)
+    }
+
+    fn and(&mut self) -> Result<Expr, String> {
+        let mut left = self.compare()?;
+        while self.eat(&Tok::And) {
+            left = Expr::And(Box::new(left), Box::new(self.compare()?));
+        }
+        Ok(left)
     }
 
     /// A sum, or two compared (one comparison: `a < b < c` doesn't parse).
@@ -330,6 +370,8 @@ fn tok_text(t: &Tok) -> String {
         Tok::Minus => "-".into(),
         Tok::Star => "*".into(),
         Tok::Compare(c) => c.text().into(),
+        Tok::And => "&&".into(),
+        Tok::Or => "||".into(),
         Tok::Question => "?".into(),
         Tok::Colon => ":".into(),
         Tok::Open => "(".into(),
@@ -378,7 +420,12 @@ impl Expr {
             Expr::Lit(_) => {}
             Expr::Field(n) => f(n),
             Expr::Not(a) | Expr::Money(a) => a.walk(f),
-            Expr::Add(a, b) | Expr::Sub(a, b) | Expr::Mul(a, b) | Expr::Cmp(_, a, b) => {
+            Expr::Add(a, b)
+            | Expr::Sub(a, b)
+            | Expr::Mul(a, b)
+            | Expr::Cmp(_, a, b)
+            | Expr::And(a, b)
+            | Expr::Or(a, b) => {
                 a.walk(f);
                 b.walk(f);
             }
@@ -403,6 +450,8 @@ impl Expr {
             Expr::Sub(a, b) => Expr::Sub(bx(a)?, bx(b)?),
             Expr::Mul(a, b) => Expr::Mul(bx(a)?, bx(b)?),
             Expr::Cmp(op, a, b) => Expr::Cmp(*op, bx(a)?, bx(b)?),
+            Expr::And(a, b) => Expr::And(bx(a)?, bx(b)?),
+            Expr::Or(a, b) => Expr::Or(bx(a)?, bx(b)?),
             Expr::Cond(c, a, b) => Expr::Cond(bx(c)?, bx(a)?, bx(b)?),
         })
     }
@@ -410,12 +459,14 @@ impl Expr {
     fn prec(&self) -> u8 {
         match self {
             Expr::Cond(..) => 0,
-            Expr::Cmp(..) => 1,
-            Expr::Add(..) | Expr::Sub(..) => 2,
-            Expr::Mul(..) => 3,
-            Expr::Not(_) => 4,
-            Expr::Lit(Value::Number(n)) if n.as_f64().is_some_and(|x| x < 0.0) => 4,
-            Expr::Lit(_) | Expr::Field(_) | Expr::Money(_) => 5,
+            Expr::Or(..) => 1,
+            Expr::And(..) => 2,
+            Expr::Cmp(..) => 3,
+            Expr::Add(..) | Expr::Sub(..) => 4,
+            Expr::Mul(..) => 5,
+            Expr::Not(_) => 6,
+            Expr::Lit(Value::Number(n)) if n.as_f64().is_some_and(|x| x < 0.0) => 6,
+            Expr::Lit(_) | Expr::Field(_) | Expr::Money(_) => 7,
         }
     }
 
@@ -434,12 +485,14 @@ impl std::fmt::Display for Expr {
         match self {
             Expr::Lit(v) => write!(f, "{v}"),
             Expr::Field(n) => write!(f, "entity.{n}"),
-            Expr::Not(a) => write!(f, "!{}", a.child(4)),
+            Expr::Not(a) => write!(f, "!{}", a.child(6)),
             Expr::Money(a) => write!(f, "money({a})"),
-            Expr::Add(a, b) => write!(f, "{} + {}", a.child(2), b.child(3)),
-            Expr::Sub(a, b) => write!(f, "{} - {}", a.child(2), b.child(3)),
-            Expr::Mul(a, b) => write!(f, "{} * {}", a.child(3), b.child(4)),
-            Expr::Cmp(op, a, b) => write!(f, "{} {} {}", a.child(2), op.text(), b.child(2)),
+            Expr::Add(a, b) => write!(f, "{} + {}", a.child(4), b.child(5)),
+            Expr::Sub(a, b) => write!(f, "{} - {}", a.child(4), b.child(5)),
+            Expr::Mul(a, b) => write!(f, "{} * {}", a.child(5), b.child(6)),
+            Expr::Cmp(op, a, b) => write!(f, "{} {} {}", a.child(4), op.text(), b.child(4)),
+            Expr::And(a, b) => write!(f, "{} && {}", a.child(2), b.child(3)),
+            Expr::Or(a, b) => write!(f, "{} || {}", a.child(1), b.child(2)),
             Expr::Cond(c, a, b) => write!(f, "{} ? {} : {}", c.child(1), a.child(0), b.child(0)),
         }
     }
@@ -540,6 +593,7 @@ pub fn eval(e: &Expr, get: &dyn Fn(&str) -> Value) -> Result<Value, String> {
         Expr::Cmp(op, a, b) => {
             let (a, b) = (eval(a, get)?, eval(b, get)?);
             let order = match (&a, &b) {
+                _ if matches!(op, Cmp::Eq | Cmp::Ne) => text(&a)?.trim().cmp(text(&b)?.trim()),
                 (Value::String(x), Value::String(y)) => x.trim().cmp(y.trim()),
                 _ => num(&a)?
                     .partial_cmp(&num(&b)?)
@@ -547,6 +601,8 @@ pub fn eval(e: &Expr, get: &dyn Fn(&str) -> Value) -> Result<Value, String> {
             };
             Ok(json!(op.holds(order)))
         }
+        Expr::And(a, b) => Ok(json!(truthy(&eval(a, get)?) && truthy(&eval(b, get)?))),
+        Expr::Or(a, b) => Ok(json!(truthy(&eval(a, get)?) || truthy(&eval(b, get)?))),
         Expr::Cond(c, a, b) => {
             if truthy(&eval(c, get)?) {
                 eval(a, get)
@@ -644,6 +700,52 @@ mod tests {
     }
 
     #[test]
+    fn equality_compares_as_text_and_tests_join() {
+        let row = json!({"kind": "ask", "n": 5, "f": 5.0, "done": true, "off": false, "blank": " ", "s": "x"});
+        for (s, want) in [
+            ("entity.kind == \"ask\"", true),
+            ("entity.kind != \"ask\"", false),
+            ("entity.kind == \"Ask\"", false),
+            // Numbers and yes/no fields equal their text, as in a where.
+            ("entity.n == 5", true),
+            ("entity.n == entity.f", true),
+            ("entity.n == \"5\"", true),
+            ("entity.n != 6", true),
+            ("entity.done == true", true),
+            ("entity.done == \"true\"", true),
+            ("entity.off == false", true),
+            // An empty value equals only empty text (not 0 or false).
+            ("entity.missing == \"\"", true),
+            ("entity.blank == \"\"", true),
+            ("entity.missing == null", true),
+            ("entity.missing == 0", false),
+            ("entity.missing != \"ask\"", true),
+            // Sums bind tighter than comparisons, those than &&, that than ||.
+            ("entity.n + 1 == 6 && entity.kind == \"ask\"", true),
+            ("entity.done || entity.off && entity.off", true),
+            ("(entity.done || entity.off) && entity.off", false),
+            ("entity.n && entity.kind", true),
+            ("entity.missing || entity.blank", false),
+            // The second test isn't read once the first decides.
+            ("entity.off && entity.s * 2", false),
+            ("entity.done || entity.s * 2", true),
+        ] {
+            assert_eq!(run(s, row.clone()), Ok(json!(want)), "{s}");
+        }
+        assert!(run("entity.done && entity.s * 2", row.clone()).is_err());
+        assert_eq!(
+            run(
+                "entity.kind == \"todo\" ? \"T\" : entity.kind == \"ask\" ? \"A\" : \"\"",
+                row
+            ),
+            Ok(json!("A"))
+        );
+        assert!(run("entity.l == \"a\"", json!({"l": ["a"]})).is_err());
+        let e = parse("entity.a == entity.b || entity.c && entity.a").unwrap();
+        assert_eq!(e.fields(), ["a", "b", "c"]);
+    }
+
+    #[test]
     fn prices_and_whole_numbers_read_as_people_write_them() {
         assert_eq!(
             run("\"$\" + entity.p", json!({"p": 98.0})),
@@ -701,7 +803,14 @@ mod tests {
             "entity.a ** 2",
             "1 < 2 < 3",
             "entity.a =< 2",
-            "entity.a && 1",
+            "entity.a & 1",
+            "entity.a | 1",
+            "entity.a = 1",
+            "entity.a === 1",
+            "entity.a &&",
+            "|| entity.a",
+            "1 == 2 == 3",
+            "1 < 2 != true",
             "entity.a ? 1",
             "(entity.a",
             "entity.a entity.b",
@@ -729,6 +838,14 @@ mod tests {
             "entity.p * 100 <= entity.q * 85 ? \"Deal\" : \"\"",
             "(entity.a < 1) + 1",
             "-entity.a * 2",
+            "entity.a == \"x\" ? 1 : 2",
+            "!(entity.a == 1)",
+            "!entity.a != 1",
+            "entity.a || entity.b && entity.c",
+            "(entity.a || entity.b) && !entity.c",
+            "entity.a && (entity.b && entity.c)",
+            "(entity.a ? 1 : 2) == 2 || entity.b < 3",
+            "(entity.a && entity.b) == true",
         ] {
             let e = parse(s).unwrap();
             assert_eq!(parse(&e.to_string()).unwrap(), e, "{s} -> {e}");
