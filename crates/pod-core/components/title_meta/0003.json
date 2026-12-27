@@ -1,0 +1,129 @@
+{
+  "note": "The muted line's style and line limit, a condition that hides it while a field is empty, and the space between the lines, so a choice with a small hint, a setting with an optional description and an item with optional details are title_meta too; with none set it expands as before",
+  "component": {
+    "doc": "A bold title with one muted line under it (a name and its details, a heading and a sentence, a choice and its hint): Label text over Secondary text in muted_text, 2 dp apart. For a sheet's or a section's heading give the title a larger style and a weight (Title, SemiBold). Given when (a binding such as $item.notes), the muted line shows only while that value is set, so an optional detail is one use. For a row led by an icon use core:icon_row.",
+    "params": [
+      {
+        "name": "title",
+        "type": "text",
+        "doc": "The title (bindings allowed, such as $item.name).",
+        "required": true
+      },
+      {
+        "name": "meta",
+        "type": "text",
+        "doc": "The muted line under it (bindings allowed, such as $item.store · $item.price).",
+        "required": true
+      },
+      {
+        "name": "style",
+        "type": "text",
+        "default": "Label",
+        "doc": "The title's text style (Label; Title or Headline for a heading)."
+      },
+      {
+        "name": "weight",
+        "type": "text",
+        "default": "",
+        "doc": "The title's weight (SemiBold, Bold); empty for its style's own."
+      },
+      {
+        "name": "meta_style",
+        "type": "text",
+        "default": "Secondary",
+        "doc": "The muted line's text style (Caption for a smaller hint)."
+      },
+      {
+        "name": "meta_lines",
+        "type": "number",
+        "default": 0,
+        "doc": "The most lines the muted line takes; 0 for no limit."
+      },
+      {
+        "name": "when",
+        "type": "binding",
+        "default": "",
+        "doc": "A binding (such as $item.notes, often the field meta shows): the muted line shows only while it is set, as a core://Conditional's value. Left out, it always shows."
+      },
+      {
+        "name": "spacing",
+        "type": "number",
+        "default": 2,
+        "doc": "Space between the title and the muted line in dp; 0 leaves it out."
+      }
+    ],
+    "template": {
+      "type": "core://Column",
+      "spacing_dp": {
+        "type": "core://IfArg",
+        "arg": "spacing",
+        "then": "$arg.spacing"
+      },
+      "children": [
+        {
+          "type": "core://Text",
+          "value_expr": "$arg.title",
+          "style": "$arg.style",
+          "weight": {
+            "type": "core://IfArg",
+            "arg": "weight",
+            "then": "$arg.weight"
+          }
+        },
+        {
+          "type": "core://Use",
+          "component": "core:muted_text",
+          "args": {
+            "text": "$arg.meta",
+            "style": "$arg.meta_style",
+            "max_lines": "$arg.meta_lines",
+            "when": "$arg.when"
+          }
+        }
+      ]
+    },
+    "examples": [
+      {
+        "args": {
+          "title": "$item.name",
+          "meta": "$item.store · $item.price"
+        },
+        "note": "an item in a list: its name and where it comes from"
+      },
+      {
+        "args": {
+          "title": "All caught up",
+          "meta": "Nothing new since you last looked."
+        },
+        "note": "a short message at the end of a list"
+      },
+      {
+        "args": {
+          "title": "Pick a time",
+          "meta": "Any free hour this week works.",
+          "style": "Title",
+          "weight": "SemiBold"
+        },
+        "note": "a sheet's heading over one sentence"
+      },
+      {
+        "args": {
+          "title": "Skip this week",
+          "meta": "The next one is on Monday.",
+          "meta_style": "Caption"
+        },
+        "note": "a choice with a small hint"
+      },
+      {
+        "args": {
+          "title": "$item.title",
+          "meta": "$item.description",
+          "when": "$item.description",
+          "meta_lines": 2,
+          "spacing": 1
+        },
+        "note": "a setting whose description may be empty"
+      }
+    ]
+  }
+}

@@ -818,7 +818,7 @@ fn teach(
                     };
                 }
             }
-            let key = db::writer_of(def, &writers, from);
+            let key = db::writer_of(def, values, &writers, from);
             let learned = lookup::Learned {
                 key: key.as_deref(),
                 value: writer,
@@ -1147,7 +1147,8 @@ fn store_answer(
             if let Compute::Lookup { from, .. } = c {
                 for id in &p.row_ids {
                     let writers = db::row_writers(tx, name, id)?;
-                    key = db::writer_of(&def, &writers, from);
+                    let values = db::row(tx, name, id)?.map(|r| r.values).unwrap_or_default();
+                    key = db::writer_of(&def, &values, &writers, from);
                     if key.is_some() {
                         break;
                     }

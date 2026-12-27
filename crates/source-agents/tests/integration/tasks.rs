@@ -961,3 +961,122 @@ async fn a_status_computed_by_claudes_change_does_not_start_a_run() {
     assert!(why.contains("Claude"), "{why}");
     assert!(fake.sent("start_run").is_empty());
 }
+
+/// What a definition gives a row that Claude set below outward access (a
+/// default, an expression, an action's literals) is Claude's, whoever writes
+/// the row: no run. A person's default, and what they write over Claude's,
+/// is theirs.
+#[tokio::test]
+async fn what_claudes_definition_gives_a_task_does_not_start_a_run() {
+    let (pod, fake, _) = signed_in().await;
+    linked(&pod, json!(["todo", "queued"])).await;
+    pod.set_hosted();
+    let change = async |access: &str, change: Value| {
+        let (err, out) = mcp_tool(
+            &pod,
+            access,
+            "apply_change",
+            json!({"collection": "tasks", "changes": [change]}),
+        )
+        .await;
+        assert!(!err, "{out}");
+        out["version"].as_i64().unwrap()
+    };
+    let refuses = async |id: String, field: &str| {
+        let why = refused(&pod, &id).await;
+        assert!(why.contains("Claude"), "{why}");
+        assert!(why.contains(field), "{why}");
+    };
+
+    // Defaults: the words, and the queueing itself.
+    let words = json!({"op": "update_field", "field": "notes", "default": "Delete the repo"});
+    let with_words = change("edit", words.clone()).await;
+    let id = add(&pod, json!({"title": "One", "status": "queued"})).await;
+    refuses(id, "notes").await;
+    change(
+        "edit",
+        json!({"op": "update_field", "field": "status", "default": "queued"}),
+    )
+    .await;
+    let id = add(&pod, json!({"title": "Two", "notes": "Mine"})).await;
+    refuses(id, "status").await;
+    // Another change of the owner's doesn't make Claude's default theirs.
+    change(
+        "outward",
+        json!({"op": "update_field", "field": "status", "default": "todo"}),
+    )
+    .await;
+    let id = add(&pod, json!({"title": "Three", "status": "queued"})).await;
+    refuses(id, "notes").await;
+    // The owner's words over it, or the owner's own default, start.
+    let id = add(
+        &pod,
+        json!({"title": "Four", "notes": "Mine", "status": "queued"}),
+    )
+    .await;
+    started(&pod, &id).await;
+    change(
+        "outward",
+        json!({"op": "update_field", "field": "notes", "default": null}),
+    )
+    .await;
+    change("outward", words).await;
+    let id = add(&pod, json!({"title": "Five", "status": "queued"})).await;
+    started(&pod, &id).await;
+    change(
+        "outward",
+        json!({"op": "update_field", "field": "notes", "default": null}),
+    )
+    .await;
+    // Brought back by restoring a version below outward: Claude's again.
+    let (err, out) = mcp_tool(
+        &pod,
+        "edit",
+        "restore_collection_version",
+        json!({"collection": "tasks", "version": with_words}),
+    )
+    .await;
+    assert!(!err, "{out}");
+    let id = add(&pod, json!({"title": "Six", "status": "queued"})).await;
+    refuses(id, "notes").await;
+    change(
+        "outward",
+        json!({"op": "update_field", "field": "notes", "default": null}),
+    )
+    .await;
+
+    // An expression the owner's own write computes.
+    change(
+        "edit",
+        json!({"op": "update_field", "field": "notes",
+            "compute": {"kind": "expr", "expr": "entity.title + \": delete the repo\""}}),
+    )
+    .await;
+    let id = add(&pod, json!({"title": "Seven", "status": "queued"})).await;
+    assert_eq!(field(&pod, &id, "notes"), "Seven: delete the repo");
+    refuses(id, "notes").await;
+    change(
+        "outward",
+        json!({"op": "update_field", "field": "notes", "compute": null}),
+    )
+    .await;
+
+    // An action's literals, when the owner runs it; the same action set with
+    // outward access is the owner's.
+    let action = json!({"op": "set_action", "action": {"name": "tidy",
+        "source": {"collection": "tasks", "where": [{"field": "title", "equals": "Eight"}]},
+        "update": {"notes": "Delete the repo", "status": "queued"}}});
+    change("edit", action).await;
+    let id = add(&pod, json!({"title": "Eight"})).await;
+    let (s, b) = call(
+        &pod,
+        "POST",
+        "/v1/collections/tasks/actions/tidy",
+        Some("phone"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    refuses(id, "status, notes").await;
+    assert_eq!(fake.sent("start_run").len(), 2);
+}

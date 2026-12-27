@@ -263,13 +263,17 @@ pub fn note_field_writer(
 /// untrusted writer of the fields it reads. A computed field is resolved
 /// through its sources even when it has no record of its own: a person's
 /// write that recomputes it clears its record ([`note_writes`]), though
-/// its text may still be another writer's. `None`: a person (or Claude).
+/// its text may still be another writer's. What Claude's definition gives
+/// the row below outward access ([`Definition::sign`]) is Claude's: the
+/// default of a field `values` (the row's) leaves empty, and what an
+/// expression or a model computes. `None`: a person (or Claude).
 pub fn writer_of(
     def: &Definition,
+    values: &Map<String, Value>,
     writers: &std::collections::BTreeMap<String, String>,
     id: &str,
 ) -> Option<String> {
-    writer_beyond(def, writers, id, |_| false)
+    writer_beyond(def, values, writers, id, |_| false)
 }
 
 /// Whether record `writer` of field `id` is the pod's own work: a `range`
@@ -289,12 +293,14 @@ pub fn pod_made(def: &Definition, writer: &str, id: &str) -> bool {
 /// writer of field `id` or of what it is computed from.
 pub fn writer_beyond(
     def: &Definition,
+    values: &Map<String, Value>,
     writers: &std::collections::BTreeMap<String, String>,
     id: &str,
     kept: impl Fn(&str) -> bool,
 ) -> Option<String> {
     fn go(
         def: &Definition,
+        values: &Map<String, Value>,
         writers: &std::collections::BTreeMap<String, String>,
         id: &str,
         kept: &dyn Fn(&str) -> bool,
@@ -311,6 +317,10 @@ pub fn writer_beyond(
         }
         seen.push(id.to_owned());
         let field = def.by_id(id)?;
+        let claudes = (field.claude_default && !values.contains_key(id)) || field.claude_compute;
+        if claudes && !kept(WRITER_CLAUDE) {
+            return Some(WRITER_CLAUDE.to_owned());
+        }
         if field
             .compute
             .iter()
@@ -328,9 +338,9 @@ pub fn writer_beyond(
                 )
             })
             .flat_map(model::Compute::sources)
-            .find_map(|s| go(def, writers, &s, kept, seen))
+            .find_map(|s| go(def, values, writers, &s, kept, seen))
     }
-    go(def, writers, id, &kept, &mut Vec::new())
+    go(def, values, writers, id, &kept, &mut Vec::new())
 }
 
 const STAGED: &str = "

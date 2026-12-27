@@ -145,6 +145,11 @@ pub struct Action {
     /// Delete the matching rows of its own collection (the source).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub delete: bool,
+    /// Claude wrote it below outward access
+    /// ([`model::Definition::sign`]): the literals it writes are Claude's,
+    /// whoever runs it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub claude: bool,
 }
 
 impl Action {
@@ -602,6 +607,7 @@ pub fn parse(def: &Definition, spec: &Value, defs: &Defs) -> Result<Action, Stri
         reset_when,
         child,
         delete,
+        claude: false,
     };
     check(def, &action, defs).map_err(at)?;
     Ok(action)
@@ -969,6 +975,8 @@ struct Run<'a> {
     /// Who the call's writes count as ([`db::current_writer`]): `None` a
     /// person, else Claude below outward access.
     writer: Option<&'static str>,
+    /// Claude wrote the action below outward access ([`Action::claude`]).
+    claude: bool,
     /// Rows touched, in order: (collection, id) → state before (`None`:
     /// made by the call).
     touched: Vec<(String, String, Option<Value>)>,
@@ -1045,7 +1053,7 @@ impl Run<'_> {
                 return Ok(None);
             }
             let writers = db::row_writers(self.tx, &d.name, &r.id)?;
-            if let Some(w) = db::writer_of(&d, &writers, id) {
+            if let Some(w) = db::writer_of(&d, &r.values, &writers, id) {
                 return Ok(Some(w));
             }
             if i + 1 == p.len() {
@@ -1073,7 +1081,8 @@ impl Run<'_> {
     }
 
     /// Who wrote the value `e` gives: a copy from a row keeps its writer
-    /// ([`Run::writer`]); a literal or a parameter is the caller's (`None`).
+    /// ([`Run::writer`]); a parameter is the caller's (`None`), and so is a
+    /// literal, unless Claude wrote the action below outward access.
     fn writer_of(
         &mut self,
         e: &Expr,
@@ -1083,6 +1092,7 @@ impl Run<'_> {
         match (e, parent) {
             (Expr::Row(p), _) => self.writer(source.0, source.1, p),
             (Expr::Parent(p), Some((d, r))) => self.writer(d, r, p),
+            (Expr::Value(_), _) if self.claude => Ok(Some(db::WRITER_CLAUDE.to_owned())),
             _ => Ok(None),
         }
     }
@@ -1426,6 +1436,7 @@ pub fn run(
         caps,
         now,
         writer,
+        claude: action.claude,
         touched: Vec::new(),
         jobs: BTreeMap::new(),
         cache: HashMap::new(),
