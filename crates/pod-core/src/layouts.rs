@@ -890,37 +890,38 @@ pub struct SourceUse {
     pub feeds: Vec<String>,
 }
 
-/// Every layout of the pod as devices draw it, when home binds a feed of
-/// `source` (each may bind it): what a source checks a change of its own
-/// data against (decision `collections`). A layout home reaches bound two
-/// ways is listed for each. Blocking.
-pub fn layouts_with_source(store: &Store, source: &str) -> rusqlite::Result<Vec<SourceUse>> {
-    store.with_conn(|conn| {
-        let feeds: Vec<String> = home_feeds(conn)
-            .into_iter()
-            .filter(|(s, _)| s == source)
-            .map(|(_, f)| f)
-            .collect();
-        if feeds.is_empty() {
-            return Ok(Vec::new());
-        }
-        let mut out = Vec::new();
-        for l in crate::construct::write::live_layouts(conn)? {
-            let element = cstore::name(conn, &l.name)?.unwrap_or_default();
-            out.push(SourceUse {
-                layout: PodLayout {
-                    id: l.name,
-                    title: l.title,
-                    icon: l.icon,
-                    element,
-                    created_at: 0,
-                },
-                version: l.version,
-                node: l.node,
-                feeds: feeds.clone(),
-            });
-        }
-        Ok(out)
+/// Hand `f` every layout of the pod as devices draw it, when home binds a
+/// feed of `source` (each may bind it): what a source checks a change of its
+/// own data against (decision `collections`). A layout home reaches bound
+/// two ways is visited for each. One at a time: keep what `f` finds, not the
+/// nodes ([`crate::construct::write::each_live_layout`]).
+pub fn each_layout_with_source(
+    conn: &Connection,
+    source: &str,
+    mut f: impl FnMut(SourceUse) -> rusqlite::Result<()>,
+) -> rusqlite::Result<()> {
+    let feeds: Vec<String> = home_feeds(conn)
+        .into_iter()
+        .filter(|(s, _)| s == source)
+        .map(|(_, f)| f)
+        .collect();
+    if feeds.is_empty() {
+        return Ok(());
+    }
+    crate::construct::write::each_live_layout(conn, |l| {
+        let element = cstore::name(conn, &l.name)?.unwrap_or_default();
+        f(SourceUse {
+            layout: PodLayout {
+                id: l.name,
+                title: l.title,
+                icon: l.icon,
+                element,
+                created_at: 0,
+            },
+            version: l.version,
+            node: l.node,
+            feeds: feeds.clone(),
+        })
     })
 }
 

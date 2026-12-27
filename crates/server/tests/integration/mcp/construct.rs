@@ -1184,3 +1184,59 @@ fn every_shipped_components_examples_expand_to_valid_layouts() {
     }
     assert!(checked > 20, "{checked} examples");
 }
+
+/// The most memory this process has held, in MiB.
+#[cfg(target_os = "linux")]
+fn peak_mib() -> u64 {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap();
+    let line = status.lines().find(|l| l.starts_with("VmHWM:")).unwrap();
+    let kib: u64 = line.split_whitespace().nth(1).unwrap().parse().unwrap();
+    kib / 1024
+}
+
+/// Home may bind one large layout in many ways, and each is a layout of its
+/// own to what reads the pod's screens: read one at a time, never all held
+/// at once (decision `pod-storage-limits`).
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_layout_bound_in_many_ways_doesnt_fill_the_servers_memory() {
+    let env = env().await;
+    let pod_code = env.pod("mine").await;
+    let tool = async |name: &str, args: Value| {
+        let (err, out) = env.tool(&pod_code, name, args).await;
+        assert!(!err, "{name}: {out}");
+        out
+    };
+    let mut children =
+        vec![json!({ "type": "core://Text", "style": "Body", "value_expr": "$in.a" })];
+    children.extend((0..4_000).map(|_| json!({ "type": "core://Divider" })));
+    let large = tool(
+        "create_layout",
+        json!({ "title": "Large", "feeds": [["collections", "dishes"]], "layout": { "type": "core://Page", "title": "Large",
+            "root": { "type": "core://Column", "children": children } } }),
+    )
+    .await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let links: Vec<Value> = (0..400)
+        .map(|i| {
+            json!({ "type": "core://Button", "label": "Open", "on_click": {
+                "intent": "action.navigation.open", "presentation": "Push", "ref": large, "bind": { "a": i.to_string() } } })
+        })
+        .collect();
+    tool(
+        "update_layout",
+        json!({ "app": "home", "layout": { "type": "core://Page", "title": "Home",
+            "root": { "type": "core://Column", "children": links } } }),
+    )
+    .await;
+
+    let before = peak_mib();
+    let started = std::time::Instant::now();
+    let out = tool("list_collections", json!({})).await;
+    let grew = peak_mib() - before;
+    eprintln!("grew {grew} MiB in {:?}", started.elapsed());
+    assert_eq!(out["collections"][0]["name"], "dishes", "{out}");
+    assert!(grew < 200, "listing collections held {grew} MiB more");
+}

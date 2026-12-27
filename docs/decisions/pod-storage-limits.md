@@ -76,3 +76,11 @@ send them. D25's old layout agent had such limits; the tool that replaced it los
 operations, copies at most four times the largest layout (1 MiB) and puts nothing deeper than twice a layout's depth,
 each checked before the operation copies or moves anything (`pod_core::mcp::apply_patch`). Considered: checking the
 document's size after every operation, as D25 did, which reads the whole document each time and only after it grew.
+
+**Update (2026-12-27, security audit): what reads every screen reads one at a time.** A layout bound two ways is two
+layouts to the checks that read the pod's screens as devices draw them, and they were all expanded into one list before
+any was read. Home may bind any literal, so one layout linked from 400 buttons, each with another `bind` value, made a
+single `list_collections` hold over 1 GB, more than the server has, and any temporary pod could do it.
+`construct::write::each_live_layout` now hands over one layout and drops it before the next, queues each layout and
+binding once, and remembers at most 10,000 of them and 16 MiB of their bindings. Considered: refusing a home that binds
+a layout more than some number of ways, which would still leave the stored ones, and legitimate homes near the limit.
