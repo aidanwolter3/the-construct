@@ -745,9 +745,7 @@ impl Host {
         let store =
             Store::open(&self.pod_dir(&pod.id)?.join("server.db")).map_err(|e| e.to_string())?;
         let hash = session_hash(token);
-        store
-            .replace_pinned_session(&hash)
-            .map_err(|e| e.to_string())?;
+        store.replace_sessions(&hash).map_err(|e| e.to_string())?;
         self.store
             .replace_token(&pod.id, &hash)
             .map_err(|e| e.to_string())?;

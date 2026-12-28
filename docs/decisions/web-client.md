@@ -56,3 +56,10 @@ scrolls at 10 to 20 frames a second.
 Not yet: the GPU path in the browser (wgpu's WebGL2 or WebGPU backend) for smooth scrolling; drags of cards, pagers
 and sheets; photo picking; upstream sign-ins; notifications and an offline cache; an accessibility tree for screen
 readers; serving it on staging. Public links for people without a pod are a later decision over this client.
+
+Since then (2026-12-28, security audit): rotating the pod code deleted the browsers' host credentials but left their
+sessions in the pod's own database, where push deliveries and open event streams look, so a browser opened with a
+leaked code kept getting the owner's notifications until its session expired. Rotation now replaces every session of
+the pod (`Store::replace_sessions`): the browsers' go with the old code's, their devices are dropped before the next
+push, and their open streams end at the next check (decision `sse-session-revocation`). Claude's credentials have no
+session in the pod, so they stay as before.

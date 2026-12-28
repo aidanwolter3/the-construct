@@ -1542,6 +1542,56 @@ mod web {
         );
     }
 
+    /// Rotating a leaked pod code ends the browsers it opened inside the pod
+    /// too: no push goes to a device one registered, and an events stream it
+    /// left open ends.
+    #[tokio::test]
+    async fn rotation_ends_a_browsers_stream_and_its_devices() {
+        let (env, _files) = web_env().await;
+        let code = env.create("leaked").await;
+        let set = open(&env, &code, true).await.1.expect("a cookie");
+        let cookie = set.split(';').next().unwrap().to_owned();
+        let token = cookie.strip_prefix("construct_web=").unwrap().to_owned();
+        let device = client()
+            .put(env.url("/v1/devices/browser-0001"))
+            .header("cookie", &cookie)
+            .header("x-construct-client", "web")
+            .json(&json!({ "platform": "web" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(device.status(), StatusCode::OK);
+        let mut stream = client()
+            .get(env.url("/v1/construct/events"))
+            .header("cookie", &cookie)
+            .header("x-construct-client", "web")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(stream.status(), StatusCode::OK);
+
+        let host = env.host.clone();
+        let new = tokio::task::spawn_blocking(move || host.rotate("leaked", false).unwrap())
+            .await
+            .unwrap();
+        // A push goes only to devices of a session that is still there.
+        let pod = env.host.store().pod_by_name("leaked").unwrap().unwrap();
+        let db = env._dir.path().join("pods").join(&pod.id).join("server.db");
+        let store = server::store::Store::open(&db).unwrap();
+        let hash = server::session::session_hash(&token);
+        assert!(!store.session_exists(&hash).unwrap());
+        // The stream checks its session again within a keepalive interval.
+        tokio::time::timeout(Duration::from_secs(40), async {
+            while let Ok(Some(_)) = stream.chunk().await {}
+        })
+        .await
+        .expect("the stream ended");
+        assert_eq!(
+            get(&env.url("/v1/construct"), Some(&new)).await.0,
+            StatusCode::OK
+        );
+    }
+
     /// The cookie is `HttpOnly`: a Pixelfed sign-in made through it answers
     /// the page without the session's token, and still signs the browser in.
     #[tokio::test]

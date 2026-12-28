@@ -203,7 +203,7 @@ async fn rotating_the_pod_token_closes_the_stream() {
     tokio::task::spawn_blocking(move || {
         Store::open(&path)
             .unwrap()
-            .replace_pinned_session(&session_hash("new"))
+            .replace_sessions(&session_hash("new"))
             .unwrap()
     })
     .await
