@@ -341,17 +341,16 @@ impl Store {
         Ok(())
     }
 
-    /// Replace the pinned session(s) with one for `token_hash` (a pod token
-    /// rotation): the old token's session and its sign-ins go.
-    pub fn replace_pinned_session(&self, token_hash: &str) -> rusqlite::Result<()> {
+    /// Replace every session with the pinned one of `token_hash` (a pod token
+    /// rotation): the old token's session, those of the browsers it opened
+    /// (decision `web-client`) and their sign-ins go. So do the devices they
+    /// registered, at the next push, and their event streams, which check
+    /// their session again.
+    pub fn replace_sessions(&self, token_hash: &str) -> rusqlite::Result<()> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
-        tx.execute(
-            "DELETE FROM session_sign_ins WHERE token_hash IN
-                 (SELECT token_hash FROM sessions WHERE pinned = 1)",
-            [],
-        )?;
-        tx.execute("DELETE FROM sessions WHERE pinned = 1", [])?;
+        tx.execute("DELETE FROM session_sign_ins", [])?;
+        tx.execute("DELETE FROM sessions", [])?;
         tx.execute(
             "INSERT INTO sessions (token_hash, created_at, pinned) VALUES (?1, ?2, 1)",
             params![token_hash, now_secs()],
