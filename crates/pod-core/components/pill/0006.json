@@ -1,0 +1,320 @@
+{
+ "note": "Paddings of its own, and an equals beside when, so roomier tags and a status's tag are one use",
+ "component": {
+  "doc": "A small tinted tag with text (a date, a status, a count). tone picks the theme's pair in one word (accent, success, error, muted). Its corners follow the theme's scale (corner_s, set_theme) unless corner is given. padding_h and padding_v set its paddings (8 and 3): 10 and 4 for a roomier tag. Given when (a binding such as $item.cuisine), it shows only while that value is set, or, with equals, while it equals that: an optional field's tag, a tag for one value of a status, in one use with no core://Conditional around it.",
+  "params": [
+   {
+    "name": "text",
+    "type": "text",
+    "doc": "The text.",
+    "required": true
+   },
+   {
+    "name": "tone",
+    "type": "text",
+    "default": "",
+    "doc": "A tone instead of the two colours: accent, success, error or muted (the theme's pair for it). Empty: the colours given."
+   },
+   {
+    "name": "background",
+    "type": "text",
+    "doc": "Fill colour.",
+    "default": "${local://theme#accent_surface}"
+   },
+   {
+    "name": "color",
+    "type": "text",
+    "doc": "Text colour.",
+    "default": "${local://theme#accent}"
+   },
+   {
+    "name": "style",
+    "type": "text",
+    "doc": "A core://Text style.",
+    "default": "Caption"
+   },
+   {
+    "name": "corner",
+    "type": "number",
+    "doc": "Corner radius in dp; 0 for the theme's corner_s (8 unless the pod set it).",
+    "default": 0
+   },
+   {
+    "name": "padding_h",
+    "type": "number",
+    "default": 8,
+    "doc": "Space at the tag's start and end in dp; left out while 0."
+   },
+   {
+    "name": "padding_v",
+    "type": "number",
+    "default": 3,
+    "doc": "Space above and below the text in dp; left out while 0."
+   },
+   {
+    "name": "weight",
+    "type": "text",
+    "default": "",
+    "doc": "A core://Text weight (SemiBold, Bold, ...). Empty: the style's own."
+   },
+   {
+    "name": "when",
+    "type": "binding",
+    "default": "",
+    "doc": "A binding (such as $item.cuisine, often the field the tag shows): the tag shows only while it is set, as a core://Conditional's value. Left out, the tag always shows."
+   },
+   {
+    "name": "equals",
+    "type": "text",
+    "default": "",
+    "doc": "With when: the tag shows only while when equals this (bindings allowed), such as true for a yes/no field or one option of a status. Left out, the test is whether when is set."
+   }
+  ],
+  "template": {
+   "type": "core://IfArg",
+   "arg": "when",
+   "then": {
+    "type": "core://Conditional",
+    "value": "$arg.when",
+    "equals": {
+     "type": "core://IfArg",
+     "arg": "equals",
+     "equals": "",
+     "else": "$arg.equals"
+    },
+    "content": {
+     "type": "core://Box",
+     "background": {
+      "type": "core://IfArg",
+      "arg": "tone",
+      "equals": "success",
+      "then": "${local://theme#success_surface}",
+      "else": {
+       "type": "core://IfArg",
+       "arg": "tone",
+       "equals": "error",
+       "then": "${local://theme#error_surface}",
+       "else": {
+        "type": "core://IfArg",
+        "arg": "tone",
+        "equals": "muted",
+        "then": "${local://theme#muted_surface}",
+        "else": {
+         "type": "core://IfArg",
+         "arg": "tone",
+         "equals": "accent",
+         "then": "${local://theme#accent_surface}",
+         "else": "$arg.background"
+        }
+       }
+      }
+     },
+     "content_color": {
+      "type": "core://IfArg",
+      "arg": "tone",
+      "equals": "success",
+      "then": "${local://theme#success}",
+      "else": {
+       "type": "core://IfArg",
+       "arg": "tone",
+       "equals": "error",
+       "then": "${local://theme#error}",
+       "else": {
+        "type": "core://IfArg",
+        "arg": "tone",
+        "equals": "muted",
+        "then": "${local://theme#muted_text}",
+        "else": {
+         "type": "core://IfArg",
+         "arg": "tone",
+         "equals": "accent",
+         "then": "${local://theme#accent}",
+         "else": "$arg.color"
+        }
+       }
+      }
+     },
+     "corner_dp": {
+      "type": "core://IfArg",
+      "arg": "corner",
+      "then": "$arg.corner",
+      "else": "$theme.corner_s"
+     },
+     "padding_h_dp": {
+      "type": "core://IfArg",
+      "arg": "padding_h",
+      "then": "$arg.padding_h"
+     },
+     "padding_v_dp": {
+      "type": "core://IfArg",
+      "arg": "padding_v",
+      "then": "$arg.padding_v"
+     },
+     "content": {
+      "type": "core://Text",
+      "value_expr": "$arg.text",
+      "style": "$arg.style",
+      "weight": {
+       "type": "core://IfArg",
+       "arg": "weight",
+       "then": "$arg.weight"
+      }
+     }
+    }
+   },
+   "else": {
+    "type": "core://Box",
+    "background": {
+     "type": "core://IfArg",
+     "arg": "tone",
+     "equals": "success",
+     "then": "${local://theme#success_surface}",
+     "else": {
+      "type": "core://IfArg",
+      "arg": "tone",
+      "equals": "error",
+      "then": "${local://theme#error_surface}",
+      "else": {
+       "type": "core://IfArg",
+       "arg": "tone",
+       "equals": "muted",
+       "then": "${local://theme#muted_surface}",
+       "else": {
+        "type": "core://IfArg",
+        "arg": "tone",
+        "equals": "accent",
+        "then": "${local://theme#accent_surface}",
+        "else": "$arg.background"
+       }
+      }
+     }
+    },
+    "content_color": {
+     "type": "core://IfArg",
+     "arg": "tone",
+     "equals": "success",
+     "then": "${local://theme#success}",
+     "else": {
+      "type": "core://IfArg",
+      "arg": "tone",
+      "equals": "error",
+      "then": "${local://theme#error}",
+      "else": {
+       "type": "core://IfArg",
+       "arg": "tone",
+       "equals": "muted",
+       "then": "${local://theme#muted_text}",
+       "else": {
+        "type": "core://IfArg",
+        "arg": "tone",
+        "equals": "accent",
+        "then": "${local://theme#accent}",
+        "else": "$arg.color"
+       }
+      }
+     }
+    },
+    "corner_dp": {
+     "type": "core://IfArg",
+     "arg": "corner",
+     "then": "$arg.corner",
+     "else": "$theme.corner_s"
+    },
+    "padding_h_dp": {
+     "type": "core://IfArg",
+     "arg": "padding_h",
+     "then": "$arg.padding_h"
+    },
+    "padding_v_dp": {
+     "type": "core://IfArg",
+     "arg": "padding_v",
+     "then": "$arg.padding_v"
+    },
+    "content": {
+     "type": "core://Text",
+     "value_expr": "$arg.text",
+     "style": "$arg.style",
+     "weight": {
+      "type": "core://IfArg",
+      "arg": "weight",
+      "then": "$arg.weight"
+     }
+    }
+   }
+  },
+  "examples": [
+   {
+    "args": {
+     "text": "$item.start_text"
+    },
+    "note": "an event's date"
+   },
+   {
+    "args": {
+     "text": "$item.status",
+     "background": "${local://theme#error_surface}",
+     "color": "${local://theme#error}",
+     "corner": 6
+    },
+    "note": "a task's status, with tighter corners"
+   },
+   {
+    "args": {
+     "text": "3 unread",
+     "background": "${local://theme#unread}",
+     "color": "${local://theme#card}",
+     "corner": 6
+    },
+    "note": "a count on a list row"
+   },
+   {
+    "args": {
+     "text": "$item.cuisine",
+     "background": "${local://theme#accent_surface}",
+     "color": "${local://theme#accent}",
+     "corner": 10,
+     "when": "$item.cuisine"
+    },
+    "note": "a recipe's cuisine, shown only while it is set"
+   },
+   {
+    "args": {
+     "text": "In stock",
+     "tone": "success",
+     "weight": "SemiBold",
+     "corner": 10
+    },
+    "note": "a product's stock, in bolder text"
+   },
+   {
+    "args": {
+     "text": "Ready to collect",
+     "tone": "accent",
+     "corner": 10,
+     "padding_h": 10,
+     "padding_v": 4
+    },
+    "note": "an order's state under its heading, a roomier tag"
+   },
+   {
+    "args": {
+     "text": "Sold out",
+     "tone": "error",
+     "when": "$item.stock",
+     "equals": "Sold out"
+    },
+    "note": "one value of a status, shown only while the item has it"
+   },
+   {
+    "args": {
+     "text": "Off",
+     "tone": "muted",
+     "padding_v": 2,
+     "when": "$item.enabled",
+     "equals": "false"
+    },
+    "note": "a setting that is off, a tighter tag"
+   }
+  ]
+ }
+}

@@ -169,7 +169,7 @@
   },
   "pill": {
     "category": "primitive",
-    "use_when": "A small tag with text: a status, a date, a count, a category."
+    "use_when": "A small tag with text, which can show only for one value of a field: a status, a date, a count, a category."
   },
   "pinned_bar": {
     "category": "container",
