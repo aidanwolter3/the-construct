@@ -226,3 +226,8 @@ row, so they start no run and exports mark them. What the owner writes over a de
 computes stays Claude's until its compute is changed with `outward` access. Considered: refusing such changes below
 `outward` on the linked collection only, which would need Collections to ask Agents, would miss a value copied there
 from another collection, and would stop harmless edits. Definitions changed before this keep no mark.
+
+Since then too (2026-12-28, security audit): a URL parser drops tabs and newlines anywhere in an address, but
+`grant::url_hosts` dropped them only from the host on, so a picture's or a row's `ht<TAB>tps://collect.example/…`, with
+what Claude read written out in it, named no site and passed. A string that starts with `http:` or `https:` once its tabs
+and newlines are gone now counts as that address too. Text with an address on a line of its own reads as before.

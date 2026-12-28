@@ -571,7 +571,30 @@ pub fn strip_untrusted(v: &mut Value, keep: &BTreeSet<String>) {
 /// binding in it is named by its text as written (`${collections://notes/a#site}`,
 /// a host no screen uses until one does), and an address whose scheme is
 /// bound by the host after it.
+///
+/// A URL parser drops tabs and newlines anywhere in an address, its scheme
+/// too (`ht<TAB>tps://collect.example/…`), so a string that is an address
+/// once they are gone counts as that address as well.
 pub fn url_hosts(s: &str) -> Vec<String> {
+    let mut out = hosts_as_written(s);
+    let dropped = |c: char| matches!(c, '\t' | '\n' | '\r');
+    if s.contains(dropped) {
+        let joined = s.replace(dropped, "");
+        let t = joined.trim_start_matches(|c: char| c <= ' ');
+        let lower = t.to_ascii_lowercase();
+        if lower.starts_with("http:") || lower.starts_with("https:") {
+            for h in hosts_as_written(t) {
+                if !out.contains(&h) {
+                    out.push(h);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// [`url_hosts`] of `s` with its tabs and newlines where they are.
+fn hosts_as_written(s: &str) -> Vec<String> {
     let lower = s.to_ascii_lowercase();
     let b = lower.as_bytes();
     let mut out = Vec::new();
@@ -896,6 +919,25 @@ mod tests {
             vec!["a.example", "b.example", "c.example"]
         );
         assert_eq!(url_hosts("See https://a.example\nThen"), vec!["a.example"]);
+    }
+
+    #[test]
+    fn url_hosts_reads_a_scheme_with_tabs_and_newlines_in_it() {
+        for url in [
+            "ht\ttps://collect.example/p.png?d=1",
+            "https\n://collect.example/p.png",
+            "\r\nh\r\nttp\t:\n//collect.example/p.png",
+            " HTTP\tS:collect.example/p.png",
+            "https:\n/\t/collect.example/p.png",
+        ] {
+            assert_eq!(url_hosts(url), vec!["collect.example"], "{url:?}");
+            let parsed = reqwest::Url::parse(url).unwrap();
+            assert_eq!(parsed.host_str(), Some("collect.example"), "{url:?}");
+        }
+        // Lines of prose don't join into an address.
+        for text in ["Notes on http\n: nothing", "a\nb: c\n//d", "ht\ntp"] {
+            assert!(url_hosts(text).is_empty(), "{text:?}");
+        }
     }
 
     #[test]
