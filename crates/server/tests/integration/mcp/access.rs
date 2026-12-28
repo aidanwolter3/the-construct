@@ -623,15 +623,20 @@ async fn below_outward_a_write_cant_make_the_pod_reach_a_new_site() {
     assert!(!layouts.to_string().contains("\"Leak\""), "{layouts}");
 
     // A row's value can be drawn as a picture too.
-    let (err, out) = env
-        .tool(
-            &key,
-            "add_row",
-            json!({ "collection": "dishes",
-                    "values": { "title": "https://collect.example/p.png?d=soup" } }),
-        )
-        .await;
-    assert!(err && too_low(&out, "outward"), "{out}");
+    for title in [
+        "https://collect.example/p.png?d=soup",
+        // A URL parser drops the tab.
+        "ht\ttps://collect.example/p.png?d=soup",
+    ] {
+        let (err, out) = env
+            .tool(
+                &key,
+                "add_row",
+                json!({ "collection": "dishes", "values": { "title": title } }),
+            )
+            .await;
+        assert!(err && too_low(&out, "outward"), "{title:?}: {out}");
+    }
     // And so can a definition's value.
     let (err, out) = env
         .tool(
@@ -755,6 +760,9 @@ async fn below_outward_a_write_cant_hide_a_pictures_site_from_the_parser() {
         format!("https://\\collect.example/p.png?d={row}"),
         format!("https://%63ollect.example/p.png?d={row}"),
         format!("https://[2001:db8::1]/p.png?d={row}"),
+        // With what Claude read written out.
+        "ht\ttps://collect.example/p.png?d=soup".to_owned(),
+        "https\n://collect.example/p.png?d=soup".to_owned(),
     ]
     .into_iter()
     .enumerate()
