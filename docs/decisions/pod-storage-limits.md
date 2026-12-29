@@ -84,3 +84,10 @@ single `list_collections` hold over 1 GB, more than the server has, and any temp
 `construct::write::each_live_layout` now hands over one layout and drops it before the next, queues each layout and
 binding once, and remembers at most 10,000 of them and 16 MiB of their bindings. Considered: refusing a home that binds
 a layout more than some number of ways, which would still leave the stored ones, and legitimate homes near the limit.
+
+**Update (2026-12-29, security audit): what a caller names isn't kept as sent.** Request timing counted an MCP call
+under the tool name the caller gave, real or not, until the next summary: about 500 calls with 2 MB names within a
+minute would have held the server's whole memory, from any temporary pod, and the summary then logged them while every
+pod's store waited. A made-up tool now counts as `mcp unknown`, a kind is clipped to one line of 120 characters, a
+summary keeps at most 1,000 kinds (the rest are `other`), and it is logged after its lock is let go. Likewise a pod
+kept the last ping of up to 1,000 devices whole, up to 33 KB of feature names each; it now keeps a hash.

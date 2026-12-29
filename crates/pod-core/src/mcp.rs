@@ -933,6 +933,12 @@ async fn call_tool(pod: &Pod, headers: &HeaderMap, params: &Value) -> Value {
     let granted = crate::grant::connection_grant(pod, headers).is_some();
     let logged = caller.as_ref().map(|_| args.clone());
     let mut out = call_tool_checked(pod, headers, name, args).await;
+    // A name the caller made up is no kind of its own.
+    if out["structuredContent"]["error"] == "unknown_tool"
+        && let Some(call) = crate::timing::current()
+    {
+        call.set_kind("mcp unknown");
+    }
     if pretty {
         pretty_result(&mut out);
     }
