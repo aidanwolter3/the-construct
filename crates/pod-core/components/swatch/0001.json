@@ -1,0 +1,165 @@
+{
+  "note": "First version",
+  "component": {
+    "doc": "A patch of one colour with nothing in it: the dot that says which category a row belongs to, a colour in a palette, an outlined ring. An 8 dp dot by default; width, height and corner make it any size and shape (height follows width, half the width as corner is a circle), and border outlines it. Given when (a binding such as $item.color), it shows only while that value is set, or, with equals, while it equals that: one use per category in a core://Row gives each its own colour, with no core://Conditional around it. For the ring or tick that says whether something is done use core:check_circle, and for a colour with an icon or a text in it core:tinted_icon.",
+    "params": [
+      {
+        "name": "color",
+        "type": "text",
+        "default": "",
+        "doc": "Its fill (#RRGGBB or a binding such as ${local://theme#accent} or $item.color); left out while empty, for an outline alone."
+      },
+      {
+        "name": "border",
+        "type": "text",
+        "default": "",
+        "doc": "Its outline's colour (#RRGGBB or a binding such as ${local://theme#card_border}); left out while empty."
+      },
+      {
+        "name": "width",
+        "type": "number",
+        "default": 8,
+        "doc": "Its width in dp."
+      },
+      {
+        "name": "height",
+        "type": "number",
+        "default": 0,
+        "doc": "Its height in dp; 0 for the same as width."
+      },
+      {
+        "name": "corner",
+        "type": "number",
+        "default": 4,
+        "doc": "Corner radius in dp: half the width for a circle, 0 for square corners."
+      },
+      {
+        "name": "when",
+        "type": "binding",
+        "default": "",
+        "doc": "A binding (such as $item.kind): the swatch shows only while it is set, as a core://Conditional's value. Left out, it always shows."
+      },
+      {
+        "name": "equals",
+        "type": "text",
+        "default": "",
+        "doc": "With when: it shows only while when equals this (bindings allowed), such as one option of a category. Left out, the test is whether when is set."
+      }
+    ],
+    "template": {
+      "type": "core://IfArg",
+      "arg": "when",
+      "then": {
+        "type": "core://Conditional",
+        "value": "$arg.when",
+        "equals": {
+          "type": "core://IfArg",
+          "arg": "equals",
+          "equals": "",
+          "else": "$arg.equals"
+        },
+        "content": {
+          "type": "core://Box",
+          "background": {
+            "type": "core://IfArg",
+            "arg": "color",
+            "then": "$arg.color"
+          },
+          "border_color": {
+            "type": "core://IfArg",
+            "arg": "border",
+            "then": "$arg.border"
+          },
+          "corner_dp": {
+            "type": "core://IfArg",
+            "arg": "corner",
+            "then": "$arg.corner"
+          },
+          "width_dp": "$arg.width",
+          "height_dp": {
+            "type": "core://IfArg",
+            "arg": "height",
+            "then": "$arg.height",
+            "else": "$arg.width"
+          },
+          "content": {
+            "type": "core://Spacer",
+            "size_dp": 0
+          }
+        }
+      },
+      "else": {
+        "type": "core://Box",
+        "background": {
+          "type": "core://IfArg",
+          "arg": "color",
+          "then": "$arg.color"
+        },
+        "border_color": {
+          "type": "core://IfArg",
+          "arg": "border",
+          "then": "$arg.border"
+        },
+        "corner_dp": {
+          "type": "core://IfArg",
+          "arg": "corner",
+          "then": "$arg.corner"
+        },
+        "width_dp": "$arg.width",
+        "height_dp": {
+          "type": "core://IfArg",
+          "arg": "height",
+          "then": "$arg.height",
+          "else": "$arg.width"
+        },
+        "content": {
+          "type": "core://Spacer",
+          "size_dp": 0
+        }
+      }
+    },
+    "examples": [
+      {
+        "args": {
+          "color": "${local://theme#accent}"
+        },
+        "note": "a dot before a row's muted line"
+      },
+      {
+        "args": {
+          "color": "${local://theme#success}",
+          "when": "$item.kind",
+          "equals": "Garden"
+        },
+        "note": "the dot of one category, one use for each"
+      },
+      {
+        "args": {
+          "color": "$item.color",
+          "width": 22,
+          "corner": 6,
+          "when": "$item.color"
+        },
+        "note": "a paint's colour beside its name, while it has one"
+      },
+      {
+        "args": {
+          "color": "#7A8F6A",
+          "border": "${local://theme#card_border}",
+          "width": 96,
+          "height": 64,
+          "corner": 12
+        },
+        "note": "a colour in a palette, outlined so a pale one shows"
+      },
+      {
+        "args": {
+          "border": "${local://theme#muted_text}",
+          "width": 24,
+          "corner": 12
+        },
+        "note": "an empty ring"
+      }
+    ]
+  }
+}
