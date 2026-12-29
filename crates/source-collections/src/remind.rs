@@ -1,14 +1,16 @@
 //! Reminders (decision `collection-reminders`, issue #57): declarative rules
 //! on a collection that notify the user when a row's date is reached ("tell
 //! me when a todo is due"), through the D52 pipeline. A reminder is data in
-//! the definition, not code: a date field, a time of day, an optional
+//! the definition, not code: a date or datetime field, a time of day (for a
+//! value that names none, decision `reminders-take-datetimes`), an optional
 //! `unless` (a field equal to a value, such as `done = true`) and the
 //! notification's text with `{field}` placeholders.
 //!
 //! The host's scheduler polls the Collections adapter
 //! ([`crate::CollectionsAdapter`]'s `poll_notifications`, which calls
-//! [`run`]): a row notifies once per date value, when that date at `at` in
-//! the pod's time zone ([`pod_core::tz`]) has passed, unless the `unless`
+//! [`run`]): a row notifies once per value, when that date at `at`, or the
+//! value's own time, in the pod's time zone ([`pod_core::tz`]) has passed,
+//! unless the `unless`
 //! matches then. `collections_reminders_sent` remembers what was sent, so a
 //! changed date notifies again and nothing notifies twice.
 //!
@@ -26,6 +28,7 @@ use protocol::{Importance, NotificationChannel};
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
+use web_extract::when::{When, Zone};
 
 use crate::NAME;
 use crate::db::{self, Row};
@@ -63,9 +66,9 @@ pub struct Reminder {
     /// `n` and 10 base32 characters, unique across the pod: the
     /// notification channel's id, so devices keep their choice for it.
     pub id: String,
-    /// The date field (an id).
+    /// The date or datetime field (an id).
     pub field: String,
-    /// `HH:MM` in the pod's time zone.
+    /// `HH:MM` in the pod's time zone, for a value with no time of its own.
     pub at: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unless: Option<Unless>,
@@ -165,14 +168,19 @@ fn live_field<'a>(def: &'a Definition, name: &str, what: &str) -> Result<&'a Fie
     })
 }
 
+/// Whether a reminder can be set on `f`.
+fn is_when(f: &Field) -> bool {
+    matches!(f.kind, Kind::Date | Kind::Datetime)
+}
+
 /// Set the parts of `r` that `op` names (an `add_reminder` or
 /// `update_reminder` op).
 fn apply_spec(def: &Definition, r: &mut Reminder, op: &Value) -> Result<(), String> {
     if let Some(name) = op.get("field").and_then(Value::as_str) {
         let f = live_field(def, name.trim(), "field")?;
-        if f.kind != Kind::Date {
+        if !is_when(f) {
             return Err(format!(
-                "\"field\": '{}' is {}, not a date",
+                "\"field\": '{}' is {}, not a date or datetime",
                 f.name,
                 f.kind.as_str()
             ));
@@ -248,7 +256,7 @@ pub fn add(def: &mut Definition, op: &Value, now: i64) -> Result<(), String> {
         ));
     }
     if op.get("field").and_then(Value::as_str).is_none() {
-        return Err("\"field\" names the date field".into());
+        return Err("\"field\" names the date or datetime field".into());
     }
     let mut r = Reminder {
         id: db::new_id("n"),
@@ -307,9 +315,9 @@ pub fn check(def: &Definition) -> Result<(), String> {
                 ));
             }
         }
-        if def.by_id(&r.field).is_some_and(|f| f.kind != Kind::Date) {
+        if def.by_id(&r.field).is_some_and(|f| !is_when(f)) {
             return Err(format!(
-                "reminder '{}' reads '{}', which is no longer a date; change or remove the reminder first",
+                "reminder '{}' reads '{}', which is no longer a date or datetime; change or remove the reminder first",
                 r.id,
                 def.name_of(&r.field)
             ));
@@ -326,6 +334,14 @@ pub fn moment(date: &str, at: &str, tz: &TimeZone) -> Option<i64> {
     let (h, m) = parse_at(at)?;
     let z = d.at(h, m, 0, 0).to_zoned(tz.clone()).ok()?;
     Some(z.timestamp().as_second())
+}
+
+/// The moment a datetime value names, on its own offset or else `tz`'s wall
+/// clock; `None` when it holds no time of day (a date alone).
+fn own_moment(value: &str, tz: &TimeZone) -> Option<i64> {
+    let w = When::parse(value)?;
+    w.time?;
+    Some(w.timestamp(Some(&Zone::Named(tz.clone()))))
 }
 
 /// The calendar day of `t` in `tz`.
@@ -406,11 +422,16 @@ pub fn due(
         let Some(date) = value_of(field, &row.values).as_str().map(str::to_owned) else {
             continue;
         };
-        if date < since {
-            continue;
-        }
-        let Some(at) = moment(&date, &r.at, tz) else {
-            continue;
+        // A value with its own time notifies then, if that is after the
+        // reminder was added; a date, at the reminder's time of day.
+        let at = match own_moment(&date, tz) {
+            Some(at) if at < r.created_at => continue,
+            Some(at) => at,
+            None if date < since => continue,
+            None => match moment(&date, &r.at, tz) {
+                Some(at) => at,
+                None => continue,
+            },
         };
         if let Some((f, equals)) = unless
             && value_of(f, &row.values) == *equals
@@ -743,6 +764,58 @@ mod tests {
         assert_eq!(
             owed.iter().map(|d| d.row_id.as_str()).collect::<Vec<_>>(),
             ["c"]
+        );
+    }
+
+    #[test]
+    fn a_datetime_notifies_at_its_own_time() {
+        let tz = zone("America/Denver");
+        let mut def = todos();
+        def.fields[2].kind = Kind::Datetime;
+        add(
+            &mut def,
+            &json!({"field": "due", "title": "{title}", "at": "08:00"}),
+            ts("2026-11-04T17:00:00Z"),
+        )
+        .unwrap();
+        check(&def).unwrap();
+        let r = &def.reminders[0];
+        let rows = [
+            // 10:30 in Denver, the pod's zone.
+            row("wall", json!({"f1": "Call", "f3": "2026-11-04T10:30"})),
+            // 13:00 in New York is 11:00 in Denver.
+            row(
+                "offset",
+                json!({"f1": "Show", "f3": "2026-11-04T13:00-05:00"}),
+            ),
+            // A date alone takes the reminder's time of day.
+            row("date", json!({"f1": "Rent", "f3": "2026-11-05"})),
+            // Earlier the same day than the reminder was added.
+            row("past", json!({"f1": "Gone", "f3": "2026-11-04T09:59"})),
+        ];
+        let owed = |now: &str| {
+            let (owed, next) = due(&def, r, &rows, &tz, ts(now));
+            let ids: Vec<String> = owed.into_iter().map(|d| d.row_id).collect();
+            (ids, next)
+        };
+        assert_eq!(
+            owed("2026-11-04T17:29:59Z"),
+            (vec![], Some(ts("2026-11-04T17:30:00Z")))
+        );
+        assert_eq!(
+            owed("2026-11-04T17:30:00Z"),
+            (vec!["wall".into()], Some(ts("2026-11-04T18:00:00Z")))
+        );
+        assert_eq!(
+            owed("2026-11-04T18:00:00Z"),
+            (
+                vec!["wall".into(), "offset".into()],
+                Some(ts("2026-11-05T15:00:00Z"))
+            )
+        );
+        assert_eq!(
+            owed("2026-11-05T15:00:00Z"),
+            (vec!["wall".into(), "offset".into(), "date".into()], None)
         );
     }
 

@@ -742,7 +742,7 @@ restorable for 30 days, and a write from an offline device made under an older d
 - **Fillers**: keep rows current from the web: `fetch` (a URL, an extractor, a field map: no model per fill),
   `agent` (a model with search researches the rows), `range` (one row per day of a moving window), `mcp` (a remote
   MCP server's tool).
-- **Alerts and reminders**: notify once when a row matches, or when a date field is reached.
+- **Alerts and reminders**: notify once when a row matches, or when a date or datetime field is reached.
 
 > **Try it:** Ask your agent to "keep a log of my car's oil changes and show it on home": it will declare a
 > collection, write a layout for it and add the layout to home.
