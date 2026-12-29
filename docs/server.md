@@ -319,8 +319,9 @@ Counts live in memory and restart from zero.
 - **Request timing** (`pod_core::timing`, issue #576): every pod has one database connection, behind a lock, so a
   slow request can be slow because it waits for the lock or because something else holds it. Each request is timed
   as a kind: its route's pattern (`GET /v1/construct/data/{id}`; `internal …` when the pod's own tools sent it, as a
-  preview's reads are), `mcp <tool>` for an MCP call, `fill <collection>/<filler>` for a filler run, and `background`
-  for anything else. Logged under the `pod_timing` target (`RUST_LOG=pod_timing=debug,info` adds every element data
+  preview's reads are), `mcp <tool>` for an MCP call (`mcp unknown` for a tool there isn't), `fill
+  <collection>/<filler>` for a filler run, and `background` for anything else. A kind is at most 120 characters, and
+  a summary keeps 1,000 of them apart, the rest together as `other`. Logged under the `pod_timing` target (`RUST_LOG=pod_timing=debug,info` adds every element data
   load and compose):
   - `slow request`: a request that took 500 ms or more, or waited 100 ms or more for the lock in all: `total_ms`,
     `lock_wait_ms`, `lock_hold_ms`, `lock_takes`, and its longest hold (`max_hold_ms`) and the code that took it

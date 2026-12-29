@@ -26,6 +26,7 @@
 //! when it fires.
 
 use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Mutex;
 
 use axum::extract::{Request, State};
@@ -62,7 +63,7 @@ const MAX_NAME: usize = 60;
 // ---------- recording ----------
 
 /// What a request said about its device.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Ping {
     pub device: String,
     /// `android`, `macos`, `web`, … (`unknown` for a build that doesn't say).
@@ -132,7 +133,9 @@ pub struct Recorder {
 }
 
 struct Seen {
-    ping: Ping,
+    /// [`said`] of its last ping: the text of one is up to 33 KB, which a
+    /// thousand made-up devices would hold for as long as the pod is open.
+    said: u64,
     written_at: i64,
     pings: i64,
 }
@@ -145,19 +148,27 @@ struct Due {
     changed: bool,
 }
 
+/// A hash of all `ping` says, to tell when a device says something else.
+fn said(ping: &Ping) -> u64 {
+    let mut h = DefaultHasher::new();
+    ping.hash(&mut h);
+    h.finish()
+}
+
 impl Recorder {
     fn due(&self, ping: Ping, now: i64) -> Option<Due> {
+        let said = said(&ping);
         let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
         match seen.get_mut(&ping.device) {
-            Some(s) if s.ping == ping && now - s.written_at < WRITE_EVERY_SECS => {
+            Some(s) if s.said == said && now - s.written_at < WRITE_EVERY_SECS => {
                 s.pings += 1;
                 None
             }
             Some(s) => {
-                let changed = s.ping != ping;
+                let changed = s.said != said;
                 let pings = s.pings + 1;
                 *s = Seen {
-                    ping: ping.clone(),
+                    said,
                     written_at: now,
                     pings: 0,
                 };
@@ -174,7 +185,7 @@ impl Recorder {
                 seen.insert(
                     ping.device.clone(),
                     Seen {
-                        ping: ping.clone(),
+                        said,
                         written_at: now,
                         pings: 0,
                     },

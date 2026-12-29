@@ -37,6 +37,28 @@ pub const LONG_HOLD: Duration = Duration::from_millis(250);
 /// How often the per-kind summary is logged (at the first take after).
 const SUMMARY_EVERY: Duration = Duration::from_secs(60);
 
+/// The longest kind kept, in characters: part of one may be a caller's
+/// words (a tool's name).
+const MAX_KIND_CHARS: usize = 120;
+/// The most kinds a summary keeps apart; the rest count as [`OTHER`].
+/// Every kind is held until the next summary, so without this callers
+/// could fill the server's memory with names they make up.
+const MAX_KINDS: usize = 1_000;
+/// The kind calls beyond [`MAX_KINDS`] count as.
+const OTHER: &str = "other";
+
+/// `kind` as it is kept and logged: one line, at most [`MAX_KIND_CHARS`].
+fn clipped(kind: impl Into<String>) -> String {
+    let kind = kind.into();
+    if kind.len() <= MAX_KIND_CHARS && !kind.contains(char::is_control) {
+        return kind;
+    }
+    kind.chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_KIND_CHARS)
+        .collect()
+}
+
 /// The kind store work outside any call counts as.
 const BACKGROUND: &str = "background";
 
@@ -55,7 +77,7 @@ pub struct Call {
 impl Call {
     pub fn new(kind: impl Into<String>) -> Arc<Call> {
         Arc::new(Call {
-            kind: Mutex::new(kind.into()),
+            kind: Mutex::new(clipped(kind)),
             started: Instant::now(),
             takes: AtomicU64::new(0),
             wait_us: AtomicU64::new(0),
@@ -71,7 +93,7 @@ impl Call {
 
     /// Name the call more exactly (an MCP call, once its tool is known).
     pub fn set_kind(&self, kind: impl Into<String>) {
-        *self.kind.lock().unwrap_or_else(|e| e.into_inner()) = kind.into();
+        *self.kind.lock().unwrap_or_else(|e| e.into_inner()) = clipped(kind);
     }
 
     fn add(&self, wait: Duration, hold: Duration, at: &'static Location<'static>) {
@@ -211,11 +233,17 @@ pub fn record(wait: Duration, hold: Duration, at: &'static Location<'static>) {
             "long store hold"
         );
     }
-    let mut s = summary().lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(k) = kind {
-        s.take(k, wait, hold);
+    let due = {
+        let mut s = summary().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(k) = kind {
+            s.take(k, wait, hold);
+        }
+        s.due()
+    };
+    // Logged once the summary is free: every pod's store work takes it.
+    if let Some((kinds, window)) = due {
+        log_summary(kinds, window);
     }
-    s.maybe_log();
 }
 
 /// The per-kind numbers since the last summary.
@@ -236,8 +264,16 @@ struct KindTotals {
 }
 
 impl Summary {
+    /// The totals of `kind`, or of [`OTHER`] when it is new and there are
+    /// [`MAX_KINDS`] already.
+    fn kind(&mut self, kind: &str) -> &mut KindTotals {
+        let known = self.kinds.len() < MAX_KINDS || self.kinds.contains_key(kind);
+        let kind = if known { kind } else { OTHER };
+        self.kinds.entry(kind.to_owned()).or_default()
+    }
+
     fn call(&mut self, kind: &str, took: Duration, t: &Totals) {
-        let k = self.kinds.entry(kind.to_owned()).or_default();
+        let k = self.kind(kind);
         k.calls += 1;
         k.slowest = k.slowest.max(took);
         k.takes += t.takes;
@@ -247,36 +283,42 @@ impl Summary {
     }
 
     fn take(&mut self, kind: &str, wait: Duration, hold: Duration) {
-        let k = self.kinds.entry(kind.to_owned()).or_default();
+        let k = self.kind(kind);
         k.takes += 1;
         k.wait += wait;
         k.hold += hold;
         k.max_hold = k.max_hold.max(hold);
     }
 
-    fn maybe_log(&mut self) {
-        let since = *self.since.get_or_insert_with(Instant::now);
-        if since.elapsed() < SUMMARY_EVERY {
-            return;
-        }
-        for (kind, k) in std::mem::take(&mut self.kinds) {
-            if k.takes == 0 && k.slowest < SLOW_CALL {
-                continue;
-            }
-            tracing::info!(
-                target: "pod_timing",
-                kind = %kind,
-                calls = k.calls,
-                slowest_ms = ms(k.slowest),
-                lock_takes = k.takes,
-                lock_wait_ms = ms(k.wait),
-                lock_hold_ms = ms(k.hold),
-                max_hold_ms = ms(k.max_hold),
-                window_s = since.elapsed().as_secs(),
-                "store lock by kind"
-            );
+    /// The kinds to log and how long they were counted, once a summary is
+    /// due; the next one starts empty.
+    fn due(&mut self) -> Option<(BTreeMap<String, KindTotals>, Duration)> {
+        let window = self.since.get_or_insert_with(Instant::now).elapsed();
+        if window < SUMMARY_EVERY {
+            return None;
         }
         self.since = Some(Instant::now());
+        Some((std::mem::take(&mut self.kinds), window))
+    }
+}
+
+fn log_summary(kinds: BTreeMap<String, KindTotals>, window: Duration) {
+    for (kind, k) in kinds {
+        if k.takes == 0 && k.slowest < SLOW_CALL {
+            continue;
+        }
+        tracing::info!(
+            target: "pod_timing",
+            kind = %kind,
+            calls = k.calls,
+            slowest_ms = ms(k.slowest),
+            lock_takes = k.takes,
+            lock_wait_ms = ms(k.wait),
+            lock_hold_ms = ms(k.hold),
+            max_hold_ms = ms(k.max_hold),
+            window_s = window.as_secs(),
+            "store lock by kind"
+        );
     }
 }
 
@@ -321,6 +363,30 @@ mod tests {
                 .unwrap()
                 .is_some_and(|l| l.file().ends_with("timing.rs"))
         );
+    }
+
+    /// A caller names part of a kind (an MCP tool), so what a summary holds
+    /// is bounded whatever they send.
+    #[test]
+    fn made_up_kinds_stay_short_and_few() {
+        let long = format!("mcp {}\nforged line", "x".repeat(2_000_000));
+        let call = Call::new("test");
+        call.set_kind(long.clone());
+        assert_eq!(call.kind().chars().count(), MAX_KIND_CHARS);
+        assert_eq!(Call::new(long).kind(), call.kind());
+        call.set_kind("mcp a\nb");
+        assert_eq!(call.kind(), "mcp ab");
+
+        let mut s = Summary::default();
+        s.take("fill a/b", Duration::ZERO, Duration::ZERO);
+        for i in 0..MAX_KINDS * 3 {
+            s.call(&format!("mcp {i}"), Duration::ZERO, &Totals::default());
+        }
+        assert_eq!(s.kinds.len(), MAX_KINDS + 1);
+        assert_eq!(s.kinds[OTHER].calls as usize, MAX_KINDS * 2 + 1);
+        // A kind already kept still counts as itself.
+        s.take("fill a/b", Duration::ZERO, Duration::ZERO);
+        assert_eq!(s.kinds["fill a/b"].takes, 2);
     }
 
     #[test]
