@@ -1782,6 +1782,9 @@ async fn commit(
         }
         let now = pod_core::util::now_secs();
         let version = db::append_def(tx, &def, &note, pod_layouts::AUTHOR_CLAUDE, now)?;
+        if let Some(old) = before.get(&coll) {
+            crate::compute::keep_writers(tx, old, &def, now)?;
+        }
         let mut conversions = Vec::new();
         for id in &convert {
             if let Some(f) = def.by_id(id) {

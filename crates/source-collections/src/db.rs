@@ -182,17 +182,9 @@ pub fn note_writes(
         .chain(before.keys().filter(|k| !after.values.contains_key(*k)));
     for field in changed {
         match writer {
-            Some(w) => tx.execute(
-                "INSERT OR REPLACE INTO collections_field_writers
-                 (collection, row_id, field_id, writer, at) VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![collection, after.id, field, w, now],
-            )?,
-            None => tx.execute(
-                "DELETE FROM collections_field_writers
-                 WHERE collection = ?1 AND row_id = ?2 AND field_id = ?3",
-                params![collection, after.id, field],
-            )?,
-        };
+            Some(w) => note_field_writer(tx, collection, &after.id, field, w, now)?,
+            None => clear_field_writer(tx, collection, &after.id, field)?,
+        }
     }
     Ok(())
 }
@@ -251,6 +243,21 @@ pub fn note_field_writer(
         "INSERT OR REPLACE INTO collections_field_writers
          (collection, row_id, field_id, writer, at) VALUES (?1, ?2, ?3, ?4, ?5)",
         params![collection, row_id, field_id, writer, now],
+    )?;
+    Ok(())
+}
+
+/// Forget who wrote field `field_id` of row `row_id`.
+pub fn clear_field_writer(
+    tx: &Connection,
+    collection: &str,
+    row_id: &str,
+    field_id: &str,
+) -> rusqlite::Result<()> {
+    tx.execute(
+        "DELETE FROM collections_field_writers
+         WHERE collection = ?1 AND row_id = ?2 AND field_id = ?3",
+        params![collection, row_id, field_id],
     )?;
     Ok(())
 }

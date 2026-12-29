@@ -231,3 +231,11 @@ Since then too (2026-12-28, security audit): a URL parser drops tabs and newline
 `grant::url_hosts` dropped them only from the host on, so a picture's or a row's `ht<TAB>tps://collect.example/…`, with
 what Claude read written out in it, named no site and passed. A string that starts with `http:` or `https:` once its tabs
 and newlines are gone now counts as that address too. Text with an address on a line of its own reads as before.
+
+Since then too (2026-12-29, security audit): whose a computed value is reads from the definition, which kept no trace
+once its compute was gone. An `edit` connection could give `notes` an expression of its own words, let the owner add a
+task, take the compute away (or restore a version without it), and the text left in the row counted as the owner's: it
+started an agent run once the owner queued the task. A lookup's or a model's values became the owner's the same way,
+at any access. When a definition change removes or changes a field's compute, each value it leaves in a row now keeps
+its writer as a record (`compute::keep_writers`). A field that a person's or an `outward` call's change computes again
+drops the old record, so it is read from the new compute.
