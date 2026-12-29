@@ -835,6 +835,42 @@ fn teach(
     Ok(())
 }
 
+/// Keep who wrote what `before`'s computes put in the rows, when `after`
+/// computes a field another way or not at all, inside `tx` and before
+/// [`backfill`]. The values stay, but a computed value has no record of its
+/// own: whose it is reads from the definition ([`db::writer_of`]), so without
+/// this what Claude's expression, a model or another row gave would become
+/// the owner's (decision `mcp-access-levels`). Rows in the trash count too:
+/// they can come back.
+pub fn keep_writers(
+    tx: &Connection,
+    before: &Definition,
+    after: &Definition,
+    now: i64,
+) -> rusqlite::Result<()> {
+    let changed: Vec<&Field> = before
+        .fields
+        .iter()
+        .filter(|f| f.computed() && after.by_id(&f.id).is_none_or(|a| a.compute != f.compute))
+        .collect();
+    if changed.is_empty() {
+        return Ok(());
+    }
+    let writers = db::field_writers(tx, &before.name)?;
+    let none = Default::default();
+    for r in db::all_rows(tx, &before.name, true)? {
+        let recorded = writers.get(&r.id).unwrap_or(&none);
+        for f in &changed {
+            if r.values.get(&f.id).is_some_and(|v| !v.is_null())
+                && let Some(w) = db::writer_of(before, &r.values, recorded, &f.id)
+            {
+                db::note_field_writer(tx, &before.name, &r.id, &f.id, &w, now)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// After a change that adds or changes field `field_id`'s compute (`all`:
 /// or asks to compute it again), inside `tx`. A field computed only by
 /// expressions or by a count is computed for every live row. Otherwise a
@@ -842,7 +878,8 @@ fn teach(
 /// most `limit`); with `all`, a row with a value gets what an expression,
 /// a rule or the cache answers now, and keeps its value when only the model
 /// could answer. A learning lookup first learns the field's cached model
-/// answers as rules.
+/// answers as rules. A value computed here is `writer`'s; with none, whose it
+/// is reads from the new compute, so an older record of it goes.
 #[allow(clippy::too_many_arguments)]
 pub fn backfill(
     tx: &Connection,
@@ -884,6 +921,9 @@ pub fn backfill(
             if let Some(w) = writer {
                 db::note_field_writer(tx, &def.name, &r.id, &field.id, w, now)?;
             }
+        }
+        if writer.is_none() && (only_expr || r.values.get(&field.id) != old.as_ref()) {
+            db::clear_field_writer(tx, &def.name, &r.id, &field.id)?;
         }
     }
     Ok(jobs)
