@@ -1244,8 +1244,19 @@ async fn a_layout_bound_in_many_ways_doesnt_fill_the_servers_memory() {
 /// Components nested through their children draw thousands of levels from a
 /// little text; the expansion is refused before anything that recurses per
 /// level reads it (a stack overflow would end the server, every pod with it).
-#[tokio::test]
-async fn an_expansion_nested_too_deep_is_refused() {
+#[test]
+fn an_expansion_nested_too_deep_is_refused() {
+    // The stack the server gives its threads (`THREAD_STACK` in main.rs): a
+    // test's 2 MiB is too little for an unoptimized build's own frames.
+    tokio::runtime::Builder::new_multi_thread()
+        .thread_stack_size(16 * 1024 * 1024)
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(expand_nested_too_deep());
+}
+
+async fn expand_nested_too_deep() {
     let env = env().await;
     let pod_code = env.pod("mine").await;
     let mut template = json!({ "type": "core://Children" });
@@ -1262,7 +1273,7 @@ async fn an_expansion_nested_too_deep_is_refused() {
         .await;
     assert!(!err, "{out}");
     let mut node = json!({ "type": "core://Divider" });
-    for _ in 0..20 {
+    for _ in 0..50 {
         node = json!({ "type": "core://Use", "ref": "@me/nest", "children": [node] });
     }
     for (tool, args) in [
