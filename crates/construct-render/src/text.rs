@@ -266,6 +266,12 @@ impl TextEngine {
         self.cache.clear();
     }
 
+    /// Forgets the texts measured so far (each is measured again when next
+    /// laid out).
+    pub(crate) fn forget(&mut self) {
+        self.cache = HashMap::new();
+    }
+
     fn attrs(&self, ty: Type) -> Attrs<'_> {
         let family = if ty.face.serif() {
             &self.serif

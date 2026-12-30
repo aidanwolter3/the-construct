@@ -105,7 +105,7 @@
   },
   "header_scroll_page": {
     "category": "scaffold",
-    "use_when": "A whole page whose header is your own (a heading component of the pod's) over a padded column that scrolls, with an optional footer. @core/screen_scaffold draws the usual header."
+    "use_when": "A whole page under a header of your own: a padded column that scrolls, with an optional bar (filter chips) and footer pinned around it. @core/screen_scaffold draws the usual header."
   },
   "icon_row": {
     "category": "row",
