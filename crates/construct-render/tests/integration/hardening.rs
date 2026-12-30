@@ -2,7 +2,9 @@
 //! refused, and one huge text is cut.
 
 use construct_render::interact::{Effect, Outcome, Session, Target};
-use construct_render::layout::{MAX_BUILD_DEPTH, MAX_TEXT_CHARS};
+use construct_render::layout::{
+    MAX_BUILD_DEPTH, MAX_FRAME_BYTES, MAX_FRAME_ELEMENTS, MAX_TEXT_CHARS,
+};
 use construct_render::{Input, SceneBuilder, Viewport};
 use protocol::{DataBundle, UiNode};
 use serde_json::{Value, json};
@@ -54,6 +56,80 @@ fn text_beyond_the_cap_is_cut() {
     );
     let total: usize = scene.texts().map(|t| t.text.chars().count()).sum();
     assert!(total > 0 && total <= MAX_TEXT_CHARS + 1, "{total}");
+}
+
+/// The most memory this process has held, in MiB.
+#[cfg(target_os = "linux")]
+fn peak_mib() -> u64 {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap();
+    let line = status.lines().find(|l| l.starts_with("VmHWM:")).unwrap();
+    let kib: u64 = line.split_whitespace().nth(1).unwrap().parse().unwrap();
+    kib / 1024
+}
+
+/// A Markdown table's rows cost what is written in them, not a cell for
+/// every column of its header: this one would have 16 million.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_wide_table_of_empty_rows_stays_small() {
+    let (columns, rows) = (3_300, 4_900);
+    let table = format!(
+        "{}\n{}\n{}",
+        "|".repeat(columns + 1),
+        "|-".repeat(columns) + "|",
+        "|\n".repeat(rows)
+    );
+    assert!(table.len() < MAX_TEXT_CHARS);
+    let root = node(
+        json!({ "type": "core://Text", "style": "Body", "markdown": true,
+        "value_expr": table }),
+    );
+    let before = peak_mib();
+    build(
+        &root,
+        &DataBundle::default(),
+        &BTreeMap::new(),
+        Viewport::PHONE,
+    );
+    let grew = peak_mib() - before;
+    eprintln!("grew {grew} MiB");
+    assert!(grew < 300, "the table held {grew} MiB more");
+}
+
+/// Lists in lists multiply what each may draw: the frame stops at its limit
+/// and draws what it has.
+#[test]
+fn lists_in_lists_are_held_to_what_a_frame_builds() {
+    let uris: Vec<String> = (0..200).map(|i| format!("a://x/{i}")).collect();
+    let mut data = DataBundle::default();
+    for u in &uris {
+        data.entities.insert(
+            u.clone(),
+            serde_json::from_value(json!({ "text": "t".repeat(4_000) })).unwrap(),
+        );
+    }
+    data.queries.insert("all".into(), uris);
+    let draw = |text: &str| {
+        let mut n = json!({ "type": "core://Text", "style": "Body", "value_expr": text });
+        for _ in 0..3 {
+            n = json!({ "type": "core://List", "query_key": "all", "item_template": n });
+        }
+        let scene = build(&node(n), &data, &BTreeMap::new(), Viewport::PHONE);
+        #[cfg(target_os = "linux")]
+        eprintln!("peak {} MiB", peak_mib());
+        let texts: Vec<usize> = scene.texts().map(|t| t.text.len()).collect();
+        (texts.len(), texts.iter().sum::<usize>())
+    };
+    let (texts, _) = draw("x");
+    assert!(
+        (MAX_FRAME_ELEMENTS / 2..=MAX_FRAME_ELEMENTS).contains(&texts),
+        "{texts}"
+    );
+    let (_, bytes) = draw("$item.text");
+    assert!(
+        (MAX_FRAME_BYTES / 2..=MAX_FRAME_BYTES + 4_000).contains(&bytes),
+        "{bytes}"
+    );
 }
 
 /// A page's link that spells a form binding or an entity's opens as it is

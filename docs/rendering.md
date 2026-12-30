@@ -90,6 +90,9 @@ italic cut), code in `DejaVuSansMono.ttf` (DejaVu Sans Mono cut to Latin, punctu
 the blocks are flattened (`markdown::flatten`) into one styled text. The semantic text is the flattened text,
 without markup.
 
+A frame builds at most `MAX_FRAME_ELEMENTS` (40,000) elements, holding `MAX_FRAME_BYTES` (4 MB) of text, addresses
+and intents between them; the nodes after that are left out (decision `client-hardening`).
+
 ## Semantic ids
 
 What agents and tests address: a node's `tag` (bound, e.g. `task_$item.id`); `<field>=<value>` for a

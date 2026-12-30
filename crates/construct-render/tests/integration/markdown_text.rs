@@ -132,3 +132,25 @@ fn a_preview_keeps_inline_styles_on_its_lines() {
         .count();
     assert!(lines <= 2);
 }
+
+/// A table row with fewer cells than the header keeps its cells under the
+/// header's.
+#[test]
+fn a_tables_short_rows_line_up_with_its_header() {
+    let root = serde_json::from_value(serde_json::json!({ "type": "core://Text", "style": "Body",
+        "markdown": true, "value_expr": "| a | b | c | d |\n|---|---|---|---|\n| 1 | 2 | 3 | 4 |\n| 5 | 6 |" }))
+    .unwrap();
+    let scene = crate::common::build(
+        &root,
+        &Default::default(),
+        &Default::default(),
+        construct_render::Viewport::PHONE,
+    );
+    let x = |t: &str| scene.texts().find(|r| r.text == t).unwrap().rect[0];
+    for (cell, head) in [("1", "a"), ("5", "a"), ("4", "d"), ("6", "b")] {
+        assert!(
+            crate::common::close(x(cell), x(head)),
+            "{cell} under {head}"
+        );
+    }
+}

@@ -195,3 +195,55 @@ async fn previews_read_like_a_device_with_the_users_data() {
     assert!(!err, "{text}");
     assert!(text.contains("not a data path"), "{text}");
 }
+
+/// Lists in lists would build millions of elements from a few lines: a
+/// preview draws up to a frame's limit, the frames a pod keeps don't add up,
+/// and a tap on a kept one lays it out again.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_layout_that_multiplies_doesnt_fill_the_servers_memory() {
+    let env = env().await;
+    let pod_code = env.pod("mine").await;
+    let mut list = json!({"type": "core://Text", "style": "Body", "value_expr": "$item.text"});
+    for _ in 0..3 {
+        list = json!({"type": "core://List", "query_key": "many", "item_template": list});
+    }
+    let layout = json!({"type": "core://Column", "children": [
+        {"type": "core://Button", "label": "Press", "on_click": {"intent": "action.local.set",
+            "entity_uri": "local://shell", "field": "tab", "value_expr": "\"pressed\""}},
+        {"type": "core://Text", "style": "Body", "value_expr": "tab ${local://shell#tab}"},
+        list]});
+    let entities: serde_json::Map<String, Value> = (0..200)
+        .map(|i| (format!("x://i/{i}"), json!({"text": format!("Item {i}")})))
+        .collect();
+    let uris: Vec<&String> = entities.keys().collect();
+    let args = json!({"layout": layout, "entities": entities, "queries": {"many": uris}});
+
+    let before = super::construct::peak_mib();
+    let mut last = String::new();
+    for _ in 0..4 {
+        let (err, _, text) =
+            preview_call(&env, &pod_code, "render_layout_preview", args.clone()).await;
+        assert!(!err, "{text}");
+        assert!(preview_node(&preview_details(&text), "Item 0").is_some());
+        last = preview_details(&text)["preview_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+    }
+    let grew = super::construct::peak_mib() - before;
+    eprintln!("grew {grew} MiB");
+    assert!(grew < 400, "four previews held {grew} MiB more");
+    let (err, _, text) = preview_call(
+        &env,
+        &pod_code,
+        "dispatch_virtual_interaction",
+        json!({"preview_id": last, "action": "tap", "text": "Press"}),
+    )
+    .await;
+    assert!(!err, "{text}");
+    assert!(
+        preview_node(&preview_details(&text), "tab pressed").is_some(),
+        "{text}"
+    );
+}

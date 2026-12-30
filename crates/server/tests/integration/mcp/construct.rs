@@ -1187,7 +1187,7 @@ fn every_shipped_components_examples_expand_to_valid_layouts() {
 
 /// The most memory this process has held, in MiB.
 #[cfg(target_os = "linux")]
-fn peak_mib() -> u64 {
+pub(super) fn peak_mib() -> u64 {
     let status = std::fs::read_to_string("/proc/self/status").unwrap();
     let line = status.lines().find(|l| l.starts_with("VmHWM:")).unwrap();
     let kib: u64 = line.split_whitespace().nth(1).unwrap().parse().unwrap();

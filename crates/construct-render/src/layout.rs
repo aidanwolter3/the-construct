@@ -42,6 +42,16 @@ pub const MAX_BUILD_DEPTH: usize = 256;
 /// layout pass): a page's text is far shorter, and the rest is cut.
 pub const MAX_TEXT_CHARS: usize = 20_000;
 
+/// The most elements (boxes and texts) one frame builds; what comes after is
+/// left out, as below [`MAX_BUILD_DEPTH`]. A list draws at most
+/// [`MAX_LIST_ITEMS`], but lists in lists multiply, and any pod's draft is
+/// drawn on the server (`render_layout_preview`): without this a small layout
+/// could fill its memory. A long page is a few thousand elements.
+pub const MAX_FRAME_ELEMENTS: usize = 40_000;
+/// The most bytes of text, image addresses and bound intents one frame's
+/// elements hold: each may repeat a long value of the data.
+pub const MAX_FRAME_BYTES: usize = 4_000_000;
+
 /// `text` cut to [`MAX_TEXT_CHARS`] characters.
 pub fn cap_text(mut text: String) -> String {
     if let Some((i, _)) = text.char_indices().nth(MAX_TEXT_CHARS) {
@@ -290,6 +300,48 @@ struct Sem {
     gestures: BTreeMap<String, Value>,
     /// A text field's placeholder.
     hint: Option<String>,
+}
+
+impl Paint {
+    /// What it holds of the data ([`MAX_FRAME_BYTES`]).
+    fn bytes(&self) -> usize {
+        match self {
+            Paint::Text { text, .. } => text.len(),
+            Paint::Icon { name, .. } => name.len(),
+            Paint::Image { url, .. } => url.len(),
+            _ => 0,
+        }
+    }
+}
+
+impl Sem {
+    /// What it holds of the data ([`MAX_FRAME_BYTES`]).
+    fn bytes(&self) -> usize {
+        let tap = match &self.tap {
+            Some(Tap::Intent { intent }) => value_bytes(intent),
+            _ => 0,
+        };
+        let text = |t: &Option<String>| t.as_ref().map_or(0, String::len);
+        text(&self.text)
+            + text(&self.hint)
+            + tap
+            + self.gestures.values().map(value_bytes).sum::<usize>()
+    }
+}
+
+/// The text in a bound intent, and a little for each value.
+fn value_bytes(v: &Value) -> usize {
+    match v {
+        Value::String(s) => s.len() + 16,
+        Value::Array(a) => 16 + a.iter().map(value_bytes).sum::<usize>(),
+        Value::Object(o) => {
+            16 + o
+                .iter()
+                .map(|(k, v)| k.len() + value_bytes(v))
+                .sum::<usize>()
+        }
+        _ => 16,
+    }
 }
 
 #[derive(Clone)]
@@ -688,6 +740,12 @@ struct Build<'t, 'i> {
     panel_hosts: Vec<String>,
     tree: TaffyTree<Leaf>,
     elems: Vec<Elem>,
+    /// What `elems` hold ([`MAX_FRAME_BYTES`]).
+    bytes: usize,
+    /// The records and queries this frame's items read, one copy of each
+    /// for all of them ([`Part`]).
+    records: HashMap<String, Option<Arc<EntityRecord>>>,
+    lists: HashMap<String, Option<Arc<Vec<String>>>>,
     text: &'t mut TextEngine,
     theme: Theme,
     input: &'t Input<'i>,
@@ -773,8 +831,8 @@ struct Part {
     axis: Axis,
     color: Option<Rgba>,
     depth: usize,
-    entities: Vec<(String, Option<EntityRecord>)>,
-    queries: Vec<(String, Option<Vec<String>>)>,
+    entities: Vec<(String, Option<Arc<EntityRecord>>)>,
+    queries: Vec<(String, Option<Arc<Vec<String>>>)>,
     follow_end: Vec<String>,
     /// When a `date` conditional in it next changes its answer.
     changes_at: Option<i64>,
@@ -785,11 +843,11 @@ impl Part {
     fn holds(&self, data: &DataBundle) -> bool {
         self.entities
             .iter()
-            .all(|(u, e)| data.entities.get(u) == e.as_ref())
+            .all(|(u, e)| data.entities.get(u) == e.as_deref())
             && self
                 .queries
                 .iter()
-                .all(|(k, q)| data.queries.get(k) == q.as_ref())
+                .all(|(k, q)| data.queries.get(k) == q.as_deref())
     }
 
     fn reads(&self) -> Reads {
@@ -932,6 +990,9 @@ impl SceneBuilder {
             panel_hosts: Vec::new(),
             tree,
             elems: Vec::new(),
+            bytes: 0,
+            records: HashMap::new(),
+            lists: HashMap::new(),
             text: &mut self.text,
             theme: theme.clone(),
             input,
@@ -1022,6 +1083,7 @@ impl SceneBuilder {
             changes_at: b.changes_at,
             env,
             parts: b.parts,
+            bytes: b.bytes,
             reuse: b.reuse,
             items: b.items,
             cut: b.cut,
@@ -1422,6 +1484,11 @@ fn blurhash_color(hash: &str) -> Option<Rgba> {
 }
 
 impl<'i> Build<'_, 'i> {
+    /// Whether the frame holds all it may ([`MAX_FRAME_ELEMENTS`]).
+    fn full(&self) -> bool {
+        self.elems.len() >= MAX_FRAME_ELEMENTS || self.bytes >= MAX_FRAME_BYTES
+    }
+
     fn push(
         &mut self,
         style: Style,
@@ -1430,6 +1497,7 @@ impl<'i> Build<'_, 'i> {
         sem: Option<Sem>,
         clip: bool,
     ) -> usize {
+        self.bytes += paint.bytes() + sem.as_ref().map_or(0, Sem::bytes);
         let ids: Vec<NodeId> = kids.iter().map(|k| self.elems[*k].node).collect();
         let node = self
             .tree
@@ -1518,6 +1586,9 @@ impl<'i> Build<'_, 'i> {
     fn md_blocks(&mut self, blocks: &[Block], ty: Type, color: Rgba, lists: usize) -> Vec<usize> {
         let mut out = Vec::new();
         for (i, block) in blocks.iter().enumerate() {
+            if self.full() {
+                break;
+            }
             let k = self.md_block(block, ty, color, lists);
             // A heading stands a little apart from what comes before it.
             if i > 0 && matches!(block, Block::Heading { level, .. } if *level <= 3) {
@@ -1681,6 +1752,9 @@ impl<'i> Build<'_, 'i> {
                 };
                 let mut lines = Vec::new();
                 for (r, cells) in std::iter::once(head).chain(rows).enumerate() {
+                    if self.full() {
+                        break;
+                    }
                     if r > 0 {
                         lines.push(self.md_rule(border));
                     }
@@ -1693,6 +1767,20 @@ impl<'i> Build<'_, 'i> {
                         c.flex_basis = length(0.0);
                         c.min_size.width = length(0.0);
                         kids.push(self.push(c, vec![t], Paint::None, None, false));
+                    }
+                    // The cells a short row leaves out, as one box as wide
+                    // as they would be: a cell each would let a few
+                    // characters a row make a box for every column.
+                    let missing = head.len().saturating_sub(cells.len());
+                    if missing > 0 {
+                        let k = missing as f32;
+                        let mut c = column(0, pad(0, 0), AlignItems::STRETCH);
+                        c.padding.left = length(20.0 * k);
+                        c.flex_grow = k;
+                        c.flex_shrink = k;
+                        c.flex_basis = length(0.0);
+                        c.min_size.width = length(0.0);
+                        kids.push(self.push(c, Vec::new(), Paint::None, None, false));
                     }
                     let paint = if r == 0 {
                         Paint::Quad {
@@ -1799,6 +1887,7 @@ impl<'i> Build<'_, 'i> {
         color: Rgba,
         sem: Option<Sem>,
     ) -> usize {
+        self.bytes += text.len() + sem.as_ref().map_or(0, Sem::bytes);
         let node = self
             .tree
             .new_leaf_with_context(
@@ -1885,7 +1974,11 @@ impl<'i> Build<'_, 'i> {
                 .entities
                 .into_iter()
                 .map(|u| {
-                    let e = data.entities.get(&u).cloned();
+                    let e = self
+                        .records
+                        .entry(u.clone())
+                        .or_insert_with(|| data.entities.get(&u).cloned().map(Arc::new))
+                        .clone();
                     (u, e)
                 })
                 .collect(),
@@ -1893,7 +1986,11 @@ impl<'i> Build<'_, 'i> {
                 .queries
                 .into_iter()
                 .map(|k| {
-                    let q = data.queries.get(&k).cloned();
+                    let q = self
+                        .lists
+                        .entry(k.clone())
+                        .or_insert_with(|| data.queries.get(&k).cloned().map(Arc::new))
+                        .clone();
                     (k, q)
                 })
                 .collect(),
@@ -1913,6 +2010,7 @@ impl<'i> Build<'_, 'i> {
             .as_mut()
             .and_then(|p| p.elems.get_mut(old)?.take())
             .expect("an element of the frame before, taken over once");
+        self.bytes += e.paint.bytes() + e.sem.as_ref().map_or(0, Sem::bytes);
         let kids = e.kids.iter().map(|k| self.adopt(*k)).collect();
         self.elems.push(Elem { kids, ..e });
         self.elems.len() - 1
@@ -2156,7 +2254,7 @@ impl<'i> Build<'_, 'i> {
         // One level of recursion per nested node, and `build_node` is one
         // large frame: components nest boxes in boxes, so a page 20 or 30
         // deep must not depend on how big its thread's stack happens to be.
-        if self.depth >= MAX_BUILD_DEPTH {
+        if self.depth >= MAX_BUILD_DEPTH || self.full() {
             return None;
         }
         self.depth += 1;
@@ -3279,6 +3377,9 @@ impl<'i> Build<'_, 'i> {
                         cut_short = true;
                         break;
                     }
+                    if self.full() {
+                        break;
+                    }
                     let item = ctx.entity(uri).expect("filtered");
                     let cb = b.child(format!("i{i}"), Axis::Column);
                     let ib = B {
@@ -3755,6 +3856,7 @@ impl<'i> Build<'_, 'i> {
                         Some(t) if !t.is_empty() => format!("{t}, {}%", (frac * 100.0).round()),
                         _ => format!("{}%", (frac * 100.0).round()),
                     };
+                    self.bytes += said.len();
                     self.elems[i].sem = Some(self.sem(b, n, Some(said), None));
                     return Some(i);
                 }
@@ -5399,6 +5501,8 @@ pub struct Laid {
     pub changes_at: Option<i64>,
     env: Env,
     parts: HashMap<PartKey, Part>,
+    /// What its elements hold ([`MAX_FRAME_BYTES`]).
+    bytes: usize,
     /// How many list items were built and how many taken over.
     pub reuse: Reuse,
     /// Each list item's element and its entity (scroll anchors).
@@ -5416,6 +5520,12 @@ pub struct Laid {
 unsafe impl Send for Laid {}
 
 impl Laid {
+    /// Whether it holds an eighth or more of what a frame may
+    /// ([`MAX_FRAME_ELEMENTS`], [`MAX_FRAME_BYTES`]).
+    pub(crate) fn is_large(&self) -> bool {
+        self.elems.len() >= MAX_FRAME_ELEMENTS / 8 || self.bytes >= MAX_FRAME_BYTES / 8
+    }
+
     /// Whether this is a first screenful ([`SceneBuilder::relayout_first`])
     /// that left list items out: a [`SceneBuilder::relayout`] over it lays
     /// out the rest.
