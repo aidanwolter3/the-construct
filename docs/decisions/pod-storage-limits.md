@@ -91,3 +91,12 @@ minute would have held the server's whole memory, from any temporary pod, and th
 pod's store waited. A made-up tool now counts as `mcp unknown`, a kind is clipped to one line of 120 characters, a
 summary keeps at most 1,000 kinds (the rest are `other`), and it is logged after its lock is let go. Likewise a pod
 kept the last ping of up to 1,000 devices whole, up to 33 KB of feature names each; it now keeps a hash.
+
+**Update (2026-12-30, security audit): an expansion is held to a depth, and pays for every copy.** A component's
+children are spliced into templates that are children themselves, so two small components could draw thousands of
+levels, and reading that as a `UiNode` recurses per level: one `expand` call from any temporary pod overflowed the
+stack, which ends the server and not only the request. `construct_elements::materialize` now refuses more than 800
+JSON levels (`MAX_EXPANDED_DEPTH`; the renderer refuses a layout over 256 nodes deep, and a node in its parent's
+children is two levels), checked as children are spliced and on the result. A `core://Match` by a binding also charged
+its value once but held a copy per case, so 2,000 cases and a 1.5 MB argument were 3 GB: each copy now counts toward the
+expansion's work. Considered: larger stacks or growing them, which only moves the depth that ends the server.
