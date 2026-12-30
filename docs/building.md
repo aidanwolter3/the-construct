@@ -346,7 +346,8 @@ never writes code: it declares typed fields (`text`, `number`, `bool`, `date`, `
   `where` compares: `entity.kind == "ask"`), `&&` `||`, `c ? a : b` (decision [`expr-equality`](decisions/expr-equality.md)),
   `money(x)` for a price (`$98`, `$28.50`, `$1,299.95`; decision [`expr-money`](decisions/expr-money.md)); a number
   joined to text is written `98`, never `98.0`;
-  `entity.id` reads the row's own id, and an expression may read its own field's last value, for a running lowest
+  a constant alone (`"reminder"`) gives every row the same value, on its own or as the last of a list (decision
+  [`expr-constants`](decisions/expr-constants.md)); `entity.id` reads the row's own id, and an expression may read its own field's last value, for a running lowest
   price; decision [`research-per-row`](decisions/research-per-row.md)), `lookup` (the value of the best-matching row of another
   collection, kept as editable rules: the longest key wins, then the oldest row; deleted rows never match), `count`
   `subject` (`{kind: "subject", from, value}`: what the row an entity URI in text field `from` names serves as

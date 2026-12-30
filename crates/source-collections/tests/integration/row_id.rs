@@ -345,3 +345,75 @@ async fn an_expression_reads_entity_id() {
     .await;
     assert_eq!(rows(&pod, "notes").await[0]["tag"], format!("Hi#{id}"));
 }
+
+/// An expression may read nothing: a constant for every row (decision
+/// `expr-constants`), alone or as the last of a list.
+#[tokio::test]
+async fn an_expression_may_be_a_constant() {
+    let pod = pod();
+    ok(
+        &pod,
+        "define_collection",
+        json!({"name": "rules", "title": "Rules", "fields": [
+            {"name": "word", "type": "text"}, {"name": "buy", "type": "text"}]}),
+    )
+    .await;
+    ok(
+        &pod,
+        "define_collection",
+        json!({"name": "chores", "title": "Chores", "fields": [
+            {"name": "title", "type": "text"}]}),
+    )
+    .await;
+    add(&pod, "rules", json!({"word": "Soap", "buy": "Ahead"})).await;
+    let old = add(&pod, "chores", json!({"title": "Soap"})).await;
+    // Rows already there get it when the field is added.
+    ok(
+        &pod,
+        "apply_change",
+        json!({"collection": "chores", "changes": [
+            {"op": "add_field", "name": "row_type", "type": "text", "optional": true,
+             "compute": {"kind": "expr", "expr": "\"chore\""}},
+            {"op": "add_field", "name": "buy", "type": "text", "optional": true,
+             "compute": [
+                {"kind": "lookup", "from": "title", "collection": "rules", "key": "word", "value": "buy"},
+                {"kind": "expr", "expr": "\"Any time\""}]}]}),
+    )
+    .await;
+    add(&pod, "chores", json!({"title": "Dust"})).await;
+    let seen = |rows: Vec<Value>| -> Vec<(String, String, String)> {
+        let t = |e: &Value, f: &str| e[f].as_str().unwrap_or("").to_owned();
+        let mut v: Vec<_> = rows
+            .iter()
+            .map(|e| (t(e, "title"), t(e, "row_type"), t(e, "buy")))
+            .collect();
+        v.sort();
+        v
+    };
+    let row = |a: &str, b: &str, c: &str| (a.to_owned(), b.to_owned(), c.to_owned());
+    assert_eq!(
+        seen(rows(&pod, "chores").await),
+        [
+            row("Dust", "chore", "Any time"),
+            row("Soap", "chore", "Ahead")
+        ]
+    );
+    // Set by hand it stays, also when the row changes; cleared it is back.
+    write(
+        &pod,
+        "chores",
+        "update",
+        json!({"id": old, "row_type": "errand"}),
+    )
+    .await;
+    write(&pod, "chores", "update", json!({"id": old, "title": "Tea"})).await;
+    assert_eq!(
+        seen(rows(&pod, "chores").await)[1],
+        row("Tea", "errand", "Any time")
+    );
+    write(&pod, "chores", "update", json!({"id": old, "row_type": ""})).await;
+    assert_eq!(
+        seen(rows(&pod, "chores").await)[1],
+        row("Tea", "chore", "Any time")
+    );
+}
