@@ -1816,6 +1816,25 @@ impl Session {
         }
     }
 
+    /// Lets go of what is laid out when it is large, to be laid out again
+    /// when next drawn: a server keeps sessions between calls, and a few
+    /// large frames would hold much of its memory.
+    pub fn drop_large_frames(&mut self) {
+        let large = |e: &Entry| {
+            let laid = e.laid.as_ref().map(|(l, _)| l);
+            laid.into_iter().chain(&e.stale).any(Laid::is_large)
+        };
+        if !self.stack.iter().any(large) {
+            return;
+        }
+        for e in &mut self.stack {
+            e.laid = None;
+            e.stale = None;
+        }
+        self.scene = None;
+        self.builder.text.forget();
+    }
+
     /// The clock frames read (`format` dates, `date` conditionals): this
     /// device's unless set, e.g. fixed for a simulator run or in a pod's
     /// zone for its previews.

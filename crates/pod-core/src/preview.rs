@@ -1194,7 +1194,9 @@ pub(crate) async fn render_layout_preview(pod: &Pod, headers: &HeaderMap, args: 
             },
         );
         let mut p = shared.lock().unwrap_or_else(|p| p.into_inner());
-        answer(&preview_id, &mut p, opened.as_ref(), Some(load))
+        let out = answer(&preview_id, &mut p, opened.as_ref(), Some(load));
+        p.session.drop_large_frames();
+        out
     })
     .await
     .unwrap_or_else(|e| error(json!({ "error": "render_failed", "detail": e })))
@@ -1387,10 +1389,12 @@ pub(crate) async fn dispatch_virtual_interaction(pod: &Pod, args: &Value) -> Val
                 "unknown action {other:?} (tap, scroll, type, back)"
             )),
         };
-        match outcome {
+        let out = match outcome {
             Ok(o) => answer(&id, &mut p, Some(&o), None),
             Err(detail) => error(json!({ "error": "interaction_failed", "detail": detail })),
-        }
+        };
+        p.session.drop_large_frames();
+        out
     })
     .await
     .unwrap_or_else(|e| error(json!({ "error": "render_failed", "detail": e })))

@@ -25,3 +25,14 @@ Added 2026-12-26: **a tap fills in only what the layout wrote.** An intent is bo
 spell `$form?.api_key`, and the tap put what the owner had typed into the address it opened. Such a token in a bound
 value is now marked as text while the frame is drawn (`Ctx::intent_text`) and read as written at the tap. A confirm
 dialog's words and intent, bound before it opens, are drawn and run as they are.
+
+Added 2026-12-30: **a frame builds a bounded number of elements.** Text and depth had limits, but what a layout
+multiplies had none: three lists in one another over 200 rows are 8 million items, and a Markdown table padded every
+short row to its header's columns, so 20,000 characters made 16 million cells. That ends the app that draws it, and
+`render_layout_preview` draws any pod's draft in the server, which ended every pod. A frame now builds at most
+`MAX_FRAME_ELEMENTS` (40,000) elements holding `MAX_FRAME_BYTES` (4 MB) of text, addresses and bound intents, and leaves
+out what comes after, as it does below the depth limit: a page is a few thousand elements, and a cut page is more use
+than an error. A table's short row is made up with one empty box as wide as the cells it lacks. A frame's list items
+share one copy of each record they read, where each kept its own; and a preview kept for later taps lets go of a large
+frame (an eighth of the limits), laid out again when tapped. Considered: a limit for the server only (the apps crash on
+the same layouts), and counting before building (what a list draws depends on its data).

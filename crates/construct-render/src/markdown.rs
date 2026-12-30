@@ -129,6 +129,7 @@ pub enum Block {
     Code(String),
     Table {
         head: Vec<Inline>,
+        /// Each at most as many cells as `head`; a row may have fewer.
         rows: Vec<Vec<Inline>>,
     },
     Rule,
@@ -453,7 +454,8 @@ fn blocks(lines: &[&str], depth: usize) -> Vec<Block> {
             let mut rows = Vec::new();
             while i < lines.len() && !blank(lines[i]) && lines[i].contains('|') {
                 let mut row: Vec<Inline> = cells(lines[i]).iter().map(|c| inline(c)).collect();
-                row.resize(width, Inline::default());
+                // A shorter row stays short: the layout makes up its width.
+                row.truncate(width);
                 rows.push(row);
                 i += 1;
             }
