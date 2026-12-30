@@ -22,6 +22,44 @@ use crate::template::{
 
 /// Uses are expanded this deep at most.
 pub const MAX_DEPTH: usize = 12;
+/// The deepest an expansion may nest, in JSON levels (a node in its parent's
+/// `children` is two). Children are spliced into templates that are children
+/// themselves, so a few small components can nest thousands of levels in
+/// little text, and what reads the result (as a `UiNode`, or to draw it)
+/// recurses once or more per level: a stack overflow ends the process. The
+/// renderer refuses a layout more than 256 nodes deep.
+pub const MAX_EXPANDED_DEPTH: usize = 800;
+
+/// How many levels `v` nests, without recursing; more than `most` is only
+/// told as more.
+fn levels(v: &Value, most: usize) -> usize {
+    let mut deepest = 0;
+    let mut todo = vec![(v, 1)];
+    while let Some((v, at)) = todo.pop() {
+        deepest = deepest.max(at);
+        if deepest > most {
+            break;
+        }
+        match v {
+            Value::Array(a) => todo.extend(a.iter().map(|c| (c, at + 1))),
+            Value::Object(o) => todo.extend(o.values().map(|c| (c, at + 1))),
+            _ => {}
+        }
+    }
+    deepest
+}
+
+/// Refuses `v` when it, inside `more` other levels, nests too deep.
+fn check_levels(v: &Value, more: usize, at: &str) -> Result<(), Error> {
+    let most = MAX_EXPANDED_DEPTH.saturating_sub(more);
+    if levels(v, most) > most {
+        return Err(Error::at(
+            at,
+            format!("the expansion nests more than {MAX_EXPANDED_DEPTH} levels deep"),
+        ));
+    }
+    Ok(())
+}
 
 /// Where the objects come from.
 pub trait Objects {
@@ -263,6 +301,7 @@ pub fn materialize_with(
         node = crate::template::bind_inputs(&node, inputs, &mut m.work)?;
     }
     let node = m.one(&node, "/node", 0, None)?.unwrap_or(Value::Null);
+    check_levels(&node, 0, "")?;
     let size = serde_json::to_vec(&node).map_or(usize::MAX, |b| b.len());
     if size > MAX_EXPANDED_BYTES {
         return Err(Error::at(
@@ -402,11 +441,15 @@ impl Mat<'_> {
                     // By a binding: every case, each shown while the
                     // binding equals its key.
                     let value = subst_value_in(&v["value"], &sc.args, &mut self.work, true)?;
+                    // Each case, and each test around the `else`, holds a
+                    // copy of the value.
+                    let copy = weight(&value) + 64;
                     let mut out = Vec::new();
                     for (key, case) in cases.into_iter().flatten() {
                         if let Some(content) =
                             self.one(case, &format!("{at}/cases/{key}"), depth, scope)?
                         {
+                            self.work.charge(copy + key.len())?;
                             out.push(json!({ "type": "core://Conditional", "value": value,
                                 "equals": key, "content": content }));
                         }
@@ -416,7 +459,9 @@ impl Mat<'_> {
                             self.one(b, &format!("{at}/else"), depth, scope)?
                     {
                         // None of them: a `not` test for each key, nested.
+                        check_levels(&content, cases.map_or(0, Map::len), at)?;
                         for key in cases.into_iter().flatten().map(|(k, _)| k).rev() {
+                            self.work.charge(copy + key.len())?;
                             content = json!({ "type": "core://Conditional", "value": value,
                                 "equals": key, "not": true, "content": content });
                         }
@@ -660,6 +705,10 @@ impl Mat<'_> {
                 }
                 slots.insert(name.clone(), list);
             }
+        }
+        // Before they are spliced: each use nests them deeper.
+        for c in children.iter().chain(slots.values().flatten()) {
+            check_levels(c, 0, at)?;
         }
         // Borrowed, not cloned: a large component used many times would be
         // copied whole at each use, even where it takes a small branch.
@@ -972,6 +1021,73 @@ mod tests {
         let id = object_id(&many);
         objs.insert(id.clone(), Arc::new(many));
         assert!(materialize(&objs, &id).is_err());
+    }
+
+    /// Children nested through several components are held to a depth: what
+    /// reads the expansion recurses per level.
+    #[test]
+    fn children_spliced_into_children_are_held_to_a_depth() {
+        let using = |el: &str, child: Value| json!({"type": "core://Use", "ref": {"name": "@me/x", "el": el}, "children": [child]});
+        let component =
+            |node: Value| json!({"kind": "element", "doc": "x", "children": true, "node": node});
+        let nested = |n: usize, wrap: &dyn Fn(Value) -> Value| {
+            (0..n).fold(json!({"type": "core://Children"}), |c, _| wrap(c))
+        };
+        let boxes = component(nested(
+            40,
+            &|c| json!({"type": "core://Box", "children": [c]}),
+        ));
+        let (mut objs, ids) = store(&[boxes]);
+        let mut add = |v: Value| {
+            let id = object_id(&v);
+            objs.insert(id.clone(), Arc::new(v));
+            id
+        };
+        // 40 boxes, then ten of those (about 800 levels), then ten of those.
+        let ten = add(component(nested(10, &|c| using(&ids[0], c))));
+        let hundred = add(component(nested(10, &|c| using(&ten, c))));
+        let leaf = json!({"type": "core://Divider"});
+        let few = add(json!({"kind": "element",
+            "node": nested(8, &|c| using(&ids[0], c))}));
+        let deep = add(json!({"kind": "element", "node": using(&hundred, leaf)}));
+        let m = materialize(&objs, &few).unwrap();
+        assert!(levels(&m.node, 10_000) > 600);
+        let e = materialize(&objs, &deep).unwrap_err();
+        assert!(e.message.contains("levels deep"), "{}", e.message);
+    }
+
+    /// A Match by a binding holds its value once per case, and once more per
+    /// case around its `else`: each copy counts as work, and the tests
+    /// around the `else` as levels.
+    #[test]
+    fn a_match_pays_for_each_copy_of_its_value() {
+        let cases = |n: usize| -> Map<String, Value> {
+            (0..n)
+                .map(|i| (format!("k{i}"), json!({"type": "core://Divider"})))
+                .collect()
+        };
+        let page = |cases: Map<String, Value>, other: Value, v: &str| {
+            let matches = json!({"kind": "element", "doc": "x",
+                "params": [{"name": "v", "type": "text", "required": true}],
+                "node": {"type": "core://Column", "children": [
+                    {"type": "core://Match", "value": "$arg.v", "cases": cases, "else": other}]}});
+            let (mut objs, ids) = store(&[matches]);
+            let page = json!({"kind": "element", "node": {"type": "core://Use",
+                "ref": {"name": "@me/m", "el": ids[0]}, "args": {"v": v}}});
+            let id = object_id(&page);
+            objs.insert(id.clone(), Arc::new(page));
+            materialize(&objs, &id)
+        };
+        let divider = json!({"type": "core://Divider"});
+        let m = page(cases(50), divider.clone(), "$item.kind").unwrap();
+        assert_eq!(m.node["children"].as_array().unwrap().len(), 51);
+        let long = "x".repeat(100_000);
+        for other in [Value::Null, divider.clone()] {
+            let e = page(cases(100), other, &long).unwrap_err();
+            assert!(e.message.contains("bytes of work"), "{}", e.message);
+        }
+        let e = page(cases(MAX_EXPANDED_DEPTH), divider, "$item.kind").unwrap_err();
+        assert!(e.message.contains("levels deep"), "{}", e.message);
     }
 
     #[test]
