@@ -1240,3 +1240,37 @@ async fn a_layout_bound_in_many_ways_doesnt_fill_the_servers_memory() {
     assert_eq!(out["collections"][0]["name"], "dishes", "{out}");
     assert!(grew < 200, "listing collections held {grew} MiB more");
 }
+
+/// Components nested through their children draw thousands of levels from a
+/// little text; the expansion is refused before anything that recurses per
+/// level reads it (a stack overflow would end the server, every pod with it).
+#[tokio::test]
+async fn an_expansion_nested_too_deep_is_refused() {
+    let env = env().await;
+    let pod_code = env.pod("mine").await;
+    let mut template = json!({ "type": "core://Children" });
+    for _ in 0..40 {
+        template = json!({ "type": "core://Column", "children": [template] });
+    }
+    let (err, out) = env
+        .tool(
+            &pod_code,
+            "define_component",
+            json!({ "name": "nest", "component": { "doc": "Columns in columns.",
+                "children": true, "template": template, "examples": [{ "args": {} }] } }),
+        )
+        .await;
+    assert!(!err, "{out}");
+    let mut node = json!({ "type": "core://Divider" });
+    for _ in 0..20 {
+        node = json!({ "type": "core://Use", "ref": "@me/nest", "children": [node] });
+    }
+    for (tool, args) in [
+        ("expand", json!({ "node": node })),
+        ("render_layout_preview", json!({ "layout": node })),
+    ] {
+        let (err, out) = env.tool(&pod_code, tool, args).await;
+        assert!(err, "{tool}: {out}");
+        assert!(out.to_string().contains("levels deep"), "{tool}: {out}");
+    }
+}
