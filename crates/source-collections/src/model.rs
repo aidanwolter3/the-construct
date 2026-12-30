@@ -425,7 +425,7 @@ impl Compute {
     }
 
     /// The field ids (of its own row) it reads; an `expr`'s `entity.id`
-    /// is not a field (see [`Compute::reads_row_id`]).
+    /// is not a field, and a constant reads none.
     pub fn sources(&self) -> Vec<String> {
         match self {
             Compute::Expr { .. } => self
@@ -454,12 +454,6 @@ impl Compute {
     /// kind.
     pub fn always_answers(&self) -> bool {
         matches!(self, Compute::Count { .. } | Compute::Rollup { .. })
-    }
-
-    /// Whether it is an `expr` reading `entity.id`, the row's own id.
-    pub fn reads_row_id(&self) -> bool {
-        self.parsed()
-            .is_some_and(|e| e.fields().iter().any(|id| id == ROW_ID))
     }
 
     /// The collection it reads rows of (a lookup's or a count's).
@@ -2234,12 +2228,6 @@ pub fn check_definition(def: &Definition, max_fields: usize) -> Result<(), Strin
                 }
                 _ => {}
             }
-            if c.sources().is_empty() && !c.reads_row_id() && !matches!(c, Compute::Rollup { .. }) {
-                return Err(format!(
-                    "field '{}' is computed from no field (an expression reads entity.<field> or entity.id)",
-                    f.name
-                ));
-            }
         }
         if f.compute
             .iter()
@@ -2736,7 +2724,7 @@ mod tests {
         let mut bad = def.clone();
         bad.fields[0].removed_at = Some(1);
         assert!(check_definition(&bad, 10).is_err());
-        // Never required without a default; never from nothing.
+        // Never required without a default.
         let mut bad = def.clone();
         bad.fields[3].default = None;
         assert!(check_definition(&bad, 10).is_err());
@@ -2748,7 +2736,8 @@ mod tests {
             &Defs::default(),
         )
         .unwrap();
-        assert!(check_definition(&bad, 10).is_err());
+        // An expression may be a constant (decision `expr-constants`).
+        assert_eq!(check_definition(&bad, 10), Ok(()));
         for spec in [
             json!({"kind": "model", "from": "nope", "prompt": "x"}),
             json!({"kind": "model", "from": "title"}),

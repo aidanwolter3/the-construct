@@ -35,7 +35,7 @@ deleted): bind, filter, edit or delete them like any collection (the inbox core 
 whose channel_enabled and subject_alert_matched are true, read ones older than a day in a closed section). Any field may be computed from the row's other fields \
 whenever they change: compute: {kind: \"expr\", expr} evaluates a small expression at once (entity.<field>, \
 entity.id (the row's id), literals, + joins text or adds numbers, -, *, !, < <= > >= (numbers, or texts in \
-order: dates), == != (as text, like a where: entity.kind == \"ask\"), && ||, c ? a : b, parentheses, money(x) for a price ($98, $28.50); an expression may read its own field's last value, e.g. a running lowest \
+order: dates), == != (as text, like a where: entity.kind == \"ask\"), && ||, c ? a : b, parentheses, money(x) for a price ($98, $28.50); a constant alone (\"reminder\") is the same for every row, e.g. the last of a list; an expression may read its own field's last value, e.g. a running lowest \
 price: entity.now ? (entity.low ? (entity.now < entity.low ? entity.now : entity.low) : entity.now) : entity.low); \
 compute: {kind: \"lookup\", from, \
 collection, key, value, match: exact|contains|regex, learn?} takes the value of the best matching row of \
