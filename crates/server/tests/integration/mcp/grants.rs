@@ -137,6 +137,93 @@ async fn a_grant_limits_tools_rows_and_deletes() {
     assert_eq!(export["rows"].as_array().unwrap().len(), 0, "{export}");
 }
 
+/// An action's writes are the call's: a grant that allows `run_action` holds
+/// for the rows it writes, its child rows and its deletes.
+#[tokio::test]
+async fn a_grant_limits_what_an_action_writes() {
+    let env = env().await;
+    let pod_code = env.pod("mine").await;
+    let owner = env.connect_with(&pod_code, "outward").await;
+    let title = json!({ "name": "title", "type": "text", "unique": true });
+    let need = json!({ "name": "need", "type": "ref", "collection": "needs" });
+    let same = json!({ "title": "$row.title" });
+    let copy = json!({ "name": "copy", "source": { "collection": "seeds" }, "match": same, "create": same,
+        "child": { "collection": "log", "values": { "need": "$parent.id" } } });
+    let clear = json!({ "name": "clear", "source": { "collection": "needs" }, "delete": true });
+    let take = json!({ "name": "take", "source": { "collection": "needs" }, "match": same, "create": same });
+    for (tool, args) in [
+        (
+            "define_collection",
+            json!({ "name": "seeds", "fields": [title] }),
+        ),
+        (
+            "define_collection",
+            json!({ "name": "needs", "fields": [title] }),
+        ),
+        (
+            "define_collection",
+            json!({ "name": "log", "fields": [need] }),
+        ),
+        (
+            "define_collection",
+            json!({ "name": "notes", "fields": [title], "actions": [take] }),
+        ),
+        (
+            "apply_change",
+            json!({ "collection": "needs", "changes": [
+            { "op": "set_action", "action": copy }, { "op": "set_action", "action": clear }] }),
+        ),
+    ] {
+        let (err, out) = env.tool(&owner, tool, args).await;
+        assert!(!err, "{out}");
+    }
+    for c in ["needs", "seeds"] {
+        let row = json!({ "collection": c, "values": { "title": "Shop" } });
+        let (err, out) = env.tool(&owner, "add_row", row).await;
+        assert!(!err, "{out}");
+    }
+    let grant = |rows: Value, no_delete: bool| {
+        json!({ "tools": ["run_action"], "rows": rows, "no_delete": no_delete,
+                "reads": ["needs", "seeds", "notes", "log"] })
+    };
+    let edit = pod_core::mcp::Access::Edit;
+    let key = scoped(&env, edit, grant(json!(["needs"]), true)).await;
+    let run = |c: &str, a: &str| json!({ "collection": c, "action": a });
+    for (c, a) in [("notes", "take"), ("needs", "copy"), ("needs", "clear")] {
+        let (err, out) = env.tool(&key, "run_action", run(c, a)).await;
+        assert!(err && refused_by_grant(&out), "{c}/{a}: {out}");
+    }
+    let count = async |c: &str| {
+        let (_, out) = env
+            .tool(&owner, "export_collection", json!({ "collection": c }))
+            .await;
+        let live = |r: &&Value| r["deleted_at"].is_null();
+        out["rows"].as_array().unwrap().iter().filter(live).count()
+    };
+    assert_eq!(
+        (
+            count("needs").await,
+            count("notes").await,
+            count("log").await
+        ),
+        (1, 0, 0)
+    );
+    // With those rows and deletes in its grant, the same calls go through.
+    let key = scoped(&env, edit, grant(json!(["needs", "notes", "log"]), false)).await;
+    for (c, a) in [("notes", "take"), ("needs", "copy"), ("needs", "clear")] {
+        let (err, out) = env.tool(&key, "run_action", run(c, a)).await;
+        assert!(!err, "{c}/{a}: {out}");
+    }
+    assert_eq!(
+        (
+            count("needs").await,
+            count("notes").await,
+            count("log").await
+        ),
+        (0, 1, 1)
+    );
+}
+
 #[tokio::test]
 async fn changing_the_access_keeps_the_grant_and_clients_cant_send_one() {
     let env = env().await;

@@ -239,3 +239,10 @@ started an agent run once the owner queued the task. A lookup's or a model's val
 at any access. When a definition change removes or changes a field's compute, each value it leaves in a row now keeps
 its writer as a record (`compute::keep_writers`). A field that a person's or an `outward` call's change computes again
 drops the old record, so it is read from the new compute.
+
+Since then too (2026-12-31, security audit): an action settles the computes that follow its writes inside its own
+transaction, which forgets the rows it changed, and only then was the call's write looked at. So `run_action` below
+`outward` could write a picture's address on a new site, which `add_row` and `edit_rows` refuse, and a grant that allows
+`run_action` (decision [mcp-grants](mcp-grants.md)) didn't hold for the rows an action wrote or deleted. An action now
+asks both checks (`refused_writes`) before it settles; a journey walk's dry run, which writes nothing, isn't asked, as
+before.

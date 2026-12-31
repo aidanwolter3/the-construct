@@ -1298,8 +1298,9 @@ pub struct Done {
 }
 
 /// Run action `name` of collection `collection` with `args` (`{param:
-/// value, client_id?}`), inside `tx`. `Ok(Err(body))`: refused (nothing
-/// stays).
+/// value, client_id?}`), inside `tx`. `check_writes` answers why the rows it wrote
+/// may not stay, asked before the computes that read them settle.
+/// `Ok(Err(body))`: refused (nothing stays).
 #[allow(clippy::too_many_arguments)]
 pub fn run(
     tx: &Connection,
@@ -1310,6 +1311,7 @@ pub fn run(
     caps: Caps,
     now: i64,
     writer: Option<&'static str>,
+    check_writes: impl Fn(&Connection) -> rusqlite::Result<Option<Value>>,
 ) -> rusqlite::Result<Result<Done, Value>> {
     let refuse = |status: u16, error: &str, detail: String| {
         Ok(Err(
@@ -1652,6 +1654,9 @@ pub fn run(
             return refuse(422, "invalid_value", e);
         }
         report.added += 1;
+    }
+    if let Some(body) = check_writes(tx)? {
+        return Ok(Err(body));
     }
     // Computes that read these rows settle now, so the edit records the
     // rows as they end up (and undo finds them unchanged).

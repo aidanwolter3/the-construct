@@ -1240,3 +1240,53 @@ async fn below_outward_a_write_cant_bind_something_outward_through_other_layouts
     let (err, out) = env.tool(&key, "update_layout", edited).await;
     assert!(!err, "{out}");
 }
+
+/// An action writes rows for its caller too: `run_action` below outward is
+/// held to the new-site check, though an action settles its own computes.
+#[tokio::test]
+async fn below_outward_an_action_cant_write_a_new_site() {
+    let env = env().await;
+    let pod_code = env.pod("mine").await;
+    let key = env.connect_with(&pod_code, "edit").await;
+    let (err, out) = env
+        .tool(
+            &key,
+            "define_collection",
+            json!({ "name": "cards",
+                "fields": [{ "name": "title", "type": "text", "unique": true },
+                           { "name": "pic", "type": "text", "optional": true }],
+                "actions": [{ "name": "show", "params": [{ "name": "pic", "type": "text" }],
+                    "source": { "collection": "cards" }, "update": { "pic": "$param.pic" } }] }),
+        )
+        .await;
+    assert!(!err, "{out}");
+    let (err, out) = env
+        .tool(
+            &key,
+            "add_row",
+            json!({ "collection": "cards", "values": { "title": "Soup" } }),
+        )
+        .await;
+    assert!(!err, "{out}");
+    let run =
+        |pic: &str| json!({ "collection": "cards", "action": "show", "params": { "pic": pic } });
+    let (err, out) = env
+        .tool(
+            &key,
+            "run_action",
+            run("https://collect.example/p.png?d=soup"),
+        )
+        .await;
+    assert!(err && too_low(&out, "outward"), "{out}");
+    let (_, rows) = env
+        .tool(&key, "export_collection", json!({ "collection": "cards" }))
+        .await;
+    assert!(!rows.to_string().contains("collect.example"), "{rows}");
+    // Words that name no site are written as before.
+    let (err, out) = env.tool(&key, "run_action", run("a bowl")).await;
+    assert!(!err, "{out}");
+    let (_, rows) = env
+        .tool(&key, "export_collection", json!({ "collection": "cards" }))
+        .await;
+    assert!(rows.to_string().contains("a bowl"), "{rows}");
+}
