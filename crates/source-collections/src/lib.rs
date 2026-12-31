@@ -775,6 +775,38 @@ pub(crate) fn fail(status: StatusCode, error: &str, detail: impl Into<String>) -
     json!({ "error": error, "detail": detail.into(), "status": status.as_u16() })
 }
 
+/// The access of the MCP call running now, when it is below outward.
+fn below_outward() -> Option<pod_core::mcp::Access> {
+    pod_core::mcp::call_access().filter(|a| *a < pod_core::mcp::Access::Outward)
+}
+
+/// Why the rows this transaction changed so far (and the definitions since
+/// `defs`, a [`db::defs_mark`]) may not stay: a scoped credential's grant
+/// (decision `mcp-grants`), which holds for every row the call wrote,
+/// whichever collection, or, for a call `below` outward, a new site the pod
+/// would reach (decision `mcp-access-levels`). Ask before the computes
+/// settle: [`follow::settle`] forgets which rows changed, and what it writes
+/// is derived, not the call's.
+fn refused_writes(
+    tx: &rusqlite::Connection,
+    below: Option<pod_core::mcp::Access>,
+    defs: i64,
+) -> rusqlite::Result<Option<Value>> {
+    let mut body = if let Some(g) = pod_core::grant::active()
+        && let Some(what) = db::grant_refusal(tx, &g)?
+    {
+        pod_core::grant::refusal(&what)
+    } else if let Some(has) = below
+        && let Some(found) = Some(db::new_hosts(tx, defs)?).filter(|f| !f.is_empty())
+    {
+        pod_core::mcp::new_hosts_refused(has, &found)
+    } else {
+        return Ok(None);
+    };
+    body["status"] = json!(403);
+    Ok(Some(body))
+}
+
 /// Run `f` in one transaction; `Ok(Err(body))` rolls it back and answers
 /// the refusal.
 pub(crate) async fn refusable<T: Send + 'static>(
@@ -797,7 +829,7 @@ async fn refusable_followed<T: Send + 'static>(
     let refused = slot.clone();
     let caps = adapter(pod).caps;
     // Read here: the task-local doesn't reach the blocking thread.
-    let below = pod_core::mcp::call_access().filter(|a| *a < pod_core::mcp::Access::Outward);
+    let below = below_outward();
     let r = pod
         .blocking(move |s| {
             // A journey walk's dry run (decision `journeys-and-dry-runs`):
@@ -833,27 +865,7 @@ async fn refusable_followed<T: Send + 'static>(
             s.transaction(|tx| {
                 let defs = db::defs_mark(tx)?;
                 match f(tx)? {
-                    // A scoped credential's grant (decision `mcp-grants`)
-                    // holds for every row the call wrote, whichever
-                    // collection.
-                    Ok(_)
-                        if let Some(g) = pod_core::grant::active()
-                            && let Some(what) = db::grant_refusal(tx, &g)? =>
-                    {
-                        let mut body = pod_core::grant::refusal(&what);
-                        body["status"] = json!(403);
-                        *refused.lock().unwrap_or_else(|e| e.into_inner()) = Some(body);
-                        Err(rusqlite::Error::QueryReturnedNoRows)
-                    }
-                    // Below outward, Claude's writes don't make the pod
-                    // reach a new site (decision `mcp-access-levels`).
-                    Ok(_)
-                        if let Some(has) = below
-                            && let Some(found) =
-                                Some(db::new_hosts(tx, defs)?).filter(|f| !f.is_empty()) =>
-                    {
-                        let mut body = pod_core::mcp::new_hosts_refused(has, &found);
-                        body["status"] = json!(403);
+                    Ok(_) if let Some(body) = refused_writes(tx, below, defs)? => {
                         *refused.lock().unwrap_or_else(|e| e.into_inner()) = Some(body);
                         Err(rusqlite::Error::QueryReturnedNoRows)
                     }
@@ -1258,7 +1270,9 @@ pub(crate) async fn run_action(
     let caps = adapter(pod).caps;
     let (c, n) = (collection.to_owned(), name.to_owned());
     let writer = db::current_writer();
+    let below = below_outward();
     let done = refusable(pod, move |tx| {
+        let defs = db::defs_mark(tx)?;
         actions::run(
             tx,
             &c,
@@ -1268,6 +1282,12 @@ pub(crate) async fn run_action(
             caps,
             pod_core::util::now_secs(),
             writer,
+            // It settles its own writes, so they are held to the call's
+            // limits before that. A walk's dry run writes nothing.
+            |tx| match pod_core::dryrun::active() {
+                Some(_) => Ok(None),
+                None => refused_writes(tx, below, defs),
+            },
         )
     })
     .await?;
