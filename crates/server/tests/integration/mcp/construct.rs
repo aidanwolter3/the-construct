@@ -1285,3 +1285,50 @@ async fn expand_nested_too_deep() {
         assert!(out.to_string().contains("levels deep"), "{tool}: {out}");
     }
 }
+
+/// The check on writes below outward draws each layout a home binds, once per
+/// input: what it keeps of them is held to a size, whatever they bind
+/// (decision `pod-storage-limits`).
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn below_outward_a_write_that_binds_a_lot_doesnt_fill_the_servers_memory() {
+    let env = env().await;
+    let pod_code = env.pod("mine").await;
+    let key = env.connect_with(&pod_code, "edit").await;
+    let page = |title: &str, children: Vec<Value>| {
+        json!({ "type": "core://Page", "title": title,
+                "root": { "type": "core://Column", "children": children } })
+    };
+    let open = |id: &str, bind: Value| {
+        json!({ "type": "core://Button", "label": "Open", "on_click": {
+            "intent": "action.navigation.open", "presentation": "Push", "ref": id, "bind": bind } })
+    };
+    let create = async |title: &str, children: Vec<Value>| {
+        let args = json!({ "title": title, "feeds": [["collections", "dishes"]],
+                           "layout": page(title, children) });
+        let (err, out) = env.tool(&key, "create_layout", args).await;
+        assert!(!err, "{title}: {out}");
+        out["id"].as_str().unwrap().to_owned()
+    };
+    let text = json!({ "type": "core://Text", "style": "Body", "value_expr": "$in.a" });
+    let last = create("Last", vec![text]).await;
+    let pass = |_| open(&last, json!({ "a": "$in.a" }));
+    let same = create("Same", (0..490).map(pass).collect()).await;
+    let home = async |text: String| {
+        let link = |i| open(&same, json!({ "a": format!("{i} {text}") }));
+        let args = json!({ "app": "home", "layout": page("Home", (0..95).map(link).collect()) });
+        env.tool(&key, "update_layout", args).await
+    };
+
+    let before = peak_mib();
+    let started = std::time::Instant::now();
+    let (err, out) = home("words ".repeat(400)).await;
+    assert!(!err, "{out}");
+    // A site the pod doesn't reach: home as it was is drawn too.
+    let (err, site) = home("https://collect.example/ ".repeat(96)).await;
+    assert!(err, "{site}");
+    let grew = peak_mib() - before;
+    eprintln!("grew {grew} MiB in {:?}", started.elapsed());
+    assert!(grew < 150, "checking the writes held {grew} MiB more");
+    assert_eq!(site["error"], "access_too_low", "{site}");
+}

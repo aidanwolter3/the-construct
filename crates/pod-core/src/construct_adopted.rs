@@ -196,6 +196,10 @@ fn outward(r: &Reach, source_outward: &dyn Fn(&str) -> bool) -> Option<String> {
 
 /// The most element instances [`Walk::reached`] draws for one element.
 const MAX_BOUND: usize = 500;
+/// The most memory (about) of what one [`Walk`] keeps of the instances it
+/// drew. Each keeps what its edges bind, so a small layout opened with many
+/// inputs could keep gigabytes, and any pod's write runs this.
+const MAX_WALK_BYTES: usize = 16 << 20;
 
 /// What an element reaches as it draws: the outward things ([`outward`])
 /// and the web hosts.
@@ -205,19 +209,61 @@ pub struct Reached {
     pub hosts: BTreeSet<String>,
 }
 
+/// One element instance: an element and the inputs it is bound with.
+struct Edge {
+    el: String,
+    bind: Map<String, Value>,
+}
+
+impl Edge {
+    /// About the memory it takes.
+    fn bytes(&self) -> usize {
+        256 + self.el.len() + map_bytes(&self.bind)
+    }
+
+    /// The instance and its id: a hash, as the inputs may be long.
+    fn new(el: &str, bind: &Map<String, Value>) -> (String, Rc<Edge>) {
+        let (el, bind) = (el.to_owned(), bind.clone());
+        let id = construct_elements::instance_id(&el, &bind);
+        let id = construct_elements::object_id(&Value::String(id));
+        (id, Rc::new(Edge { el, bind }))
+    }
+}
+
 /// One element drawn with some inputs: what its own tree reaches, and its
-/// edges that bind inputs, `(target element, bind)`.
+/// edges that bind inputs, each different one once, by instance id.
 #[derive(Default)]
 struct Drawn {
     outward: BTreeSet<String>,
     hosts: BTreeSet<String>,
-    bound: Vec<(String, Map<String, Value>)>,
+    bound: BTreeMap<String, Rc<Edge>>,
+}
+
+/// About the memory `v` takes: its text, and what each value costs.
+fn value_bytes(v: &Value) -> usize {
+    64 + match v {
+        Value::String(s) => s.len(),
+        Value::Array(a) => a.iter().map(value_bytes).sum(),
+        Value::Object(o) => map_bytes(o),
+        _ => 0,
+    }
+}
+
+fn map_bytes(m: &Map<String, Value>) -> usize {
+    m.iter().map(|(k, v)| 64 + k.len() + value_bytes(v)).sum()
 }
 
 /// One thing an instance reaches: its element, whether it is a host, and it.
 type Found = (String, bool, String);
 
 impl Drawn {
+    /// About the memory it takes, and its [`Found`]s with it, without its
+    /// edges' bindings.
+    fn bytes(&self) -> usize {
+        let text = |set: &BTreeSet<String>| set.iter().map(|v| 256 + v.len()).sum::<usize>();
+        256 + text(&self.outward) + text(&self.hosts) + 128 * self.bound.len()
+    }
+
     fn found(&self, el: &str) -> impl Iterator<Item = Found> {
         let of = |host: bool, set: &BTreeSet<String>| {
             set.iter()
@@ -238,6 +284,10 @@ pub struct Walk<'a> {
     /// Which of the sources' actions are outward (`Source::outward_action`).
     source_outward: &'a dyn Fn(&str) -> bool,
     drawn: BTreeMap<String, Rc<Drawn>>,
+    /// The edges in `drawn`, one copy of each: instances share most.
+    edges: BTreeMap<String, Rc<Edge>>,
+    /// About what `drawn` and `edges` hold ([`MAX_WALK_BYTES`]).
+    bytes: usize,
 }
 
 impl<'a> Walk<'a> {
@@ -246,34 +296,67 @@ impl<'a> Walk<'a> {
             objects,
             source_outward,
             drawn: BTreeMap::new(),
+            edges: BTreeMap::new(),
+            bytes: 0,
         }
     }
 
-    fn drawn(&mut self, el: &str, inputs: &Map<String, Value>) -> Result<Rc<Drawn>, String> {
-        let id = construct_elements::instance_id(el, inputs);
-        if let Some(d) = self.drawn.get(&id) {
+    /// Instance `id`: `e.el` drawn with `e.bind`.
+    fn drawn(&mut self, id: &str, e: &Edge) -> Result<Rc<Drawn>, String> {
+        if let Some(d) = self.drawn.get(id) {
             return Ok(d.clone());
         }
-        let m = construct_elements::materialize_with(self.objects, el, inputs)
+        let full = "it passes too much on to the layouts it opens and embeds: bind less text, or to \
+                    fewer of them";
+        if self.bytes > MAX_WALK_BYTES {
+            return Err(full.into());
+        }
+        let m = construct_elements::materialize_with(self.objects, &e.el, &e.bind)
             .map_err(|e| e.to_string())?;
         let mut found = Vec::new();
         reaches(&m.node, "", "", &mut found);
+        let mut bound = BTreeMap::new();
+        for e in &m.edges {
+            let Some(t) = e.el.as_deref().filter(|_| !e.bind.is_empty()) else {
+                continue;
+            };
+            if self.objects.object(t).is_none() {
+                continue;
+            }
+            let (id, e) = Edge::new(t, &e.bind);
+            let e = match self.edges.get(&id) {
+                Some(e) => e.clone(),
+                None => {
+                    self.bytes += e.bytes();
+                    if self.bytes > MAX_WALK_BYTES {
+                        return Err(full.into());
+                    }
+                    self.edges.insert(id.clone(), e.clone());
+                    e
+                }
+            };
+            bound.insert(id, e);
+        }
         let d = Rc::new(Drawn {
             outward: found
                 .iter()
                 .filter_map(|r| outward(r, self.source_outward))
                 .collect(),
             hosts: super::edit_groups::hosts_in(&m.node),
-            bound: m
-                .edges
-                .into_iter()
-                .filter(|e| !e.bind.is_empty())
-                .filter_map(|e| Some((e.el?, e.bind)))
-                .filter(|(t, _)| self.objects.object(t).is_some())
-                .collect(),
+            bound,
         });
-        self.drawn.insert(id, d.clone());
+        self.bytes += d.bytes();
+        if self.bytes > MAX_WALK_BYTES {
+            return Err(full.into());
+        }
+        self.drawn.insert(id.to_owned(), d.clone());
         Ok(d)
+    }
+
+    /// `el` drawn bound to nothing.
+    fn unbound(&mut self, el: &str) -> Result<Rc<Drawn>, String> {
+        let (id, e) = Edge::new(el, &Map::new());
+        self.drawn(&id, &e)
     }
 
     /// What element `el` reaches as it draws: its own tree with what it uses
@@ -282,19 +365,26 @@ impl<'a> Walk<'a> {
     /// elements don't reach by themselves (their own reach is their own
     /// write's).
     pub fn reached(&mut self, el: &str) -> Result<Reached, String> {
-        let own = self.drawn(el, &Map::new())?;
+        // What the elements before it left makes room, so each has at least
+        // half of it.
+        if self.bytes > MAX_WALK_BYTES / 2 {
+            self.drawn.clear();
+            self.edges.clear();
+            self.bytes = 0;
+        }
+        let own = self.unbound(el)?;
         let mut out = Reached {
             outward: own.outward.clone(),
             hosts: own.hosts.clone(),
         };
         let mut left = MAX_BOUND;
-        for (t, bind) in &own.bound {
+        for (id, e) in &own.bound {
             // What a use site passes is read as an address where it is
             // written too, whatever its target does with it.
-            out.hosts.extend(super::edit_groups::passed_hosts(bind));
-            let mut found = self.passed_on(t, bind, &mut left)?;
+            out.hosts.extend(super::edit_groups::passed_hosts(&e.bind));
+            let mut found = self.passed_on(id, e, &mut left)?;
             if !found.is_empty() {
-                for f in self.alone(t) {
+                for f in self.alone(&e.el) {
                     found.remove(&f);
                 }
             }
@@ -310,36 +400,31 @@ impl<'a> Walk<'a> {
         Ok(out)
     }
 
-    /// What `el` bound with `bind` reaches that it doesn't unbound, and what
-    /// each element it passes those inputs on to does.
+    /// What instance `id` (`e`) reaches that its element doesn't unbound, and
+    /// what each element it passes those inputs on to does.
     fn passed_on(
         &mut self,
-        el: &str,
-        bind: &Map<String, Value>,
+        id: &str,
+        e: &Rc<Edge>,
         left: &mut usize,
     ) -> Result<BTreeSet<Found>, String> {
         let mut out = BTreeSet::new();
-        let mut seen = BTreeSet::new();
-        let mut queue = vec![(el.to_owned(), bind.clone())];
-        while let Some((el, bind)) = queue.pop() {
-            if !seen.insert(construct_elements::instance_id(&el, &bind)) {
-                continue;
-            }
+        let mut seen = BTreeSet::from([id.to_owned()]);
+        let mut queue = vec![(id.to_owned(), e.clone())];
+        while let Some((id, e)) = queue.pop() {
             *left = left.checked_sub(1).ok_or_else(|| {
                 format!("it passes inputs on to more than {MAX_BOUND} element instances")
             })?;
-            let bound = self.drawn(&el, &bind)?;
-            let alone = self.drawn(&el, &Map::new()).unwrap_or_default();
-            let without: BTreeSet<Found> = alone.found(&el).collect();
-            out.extend(bound.found(&el).filter(|f| !without.contains(f)));
+            let bound = self.drawn(&id, &e)?;
+            let alone = self.unbound(&e.el).unwrap_or_default();
+            let without: BTreeSet<Found> = alone.found(&e.el).collect();
+            out.extend(bound.found(&e.el).filter(|f| !without.contains(f)));
             // An edge the inputs don't change is the element's own.
-            queue.extend(
-                bound
-                    .bound
-                    .iter()
-                    .filter(|e| !alone.bound.contains(e))
-                    .cloned(),
-            );
+            for (id, e) in &bound.bound {
+                if !alone.bound.contains_key(id) && seen.insert(id.clone()) {
+                    queue.push((id.clone(), e.clone()));
+                }
+            }
         }
         Ok(out)
     }
@@ -348,16 +433,18 @@ impl<'a> Walk<'a> {
     /// binds itself (as much as [`MAX_BOUND`] instances show).
     fn alone(&mut self, el: &str) -> BTreeSet<Found> {
         let mut out = BTreeSet::new();
-        let mut seen = BTreeSet::new();
-        let mut queue = vec![(el.to_owned(), Map::new())];
-        while let Some((el, bind)) = queue.pop() {
-            if seen.len() >= MAX_BOUND || !seen.insert(construct_elements::instance_id(&el, &bind))
-            {
+        let (id, e) = Edge::new(el, &Map::new());
+        let mut seen = BTreeSet::from([id.clone()]);
+        let mut queue = vec![(id, e)];
+        while let Some((id, e)) = queue.pop() {
+            let Ok(d) = self.drawn(&id, &e) else {
                 continue;
-            }
-            if let Ok(d) = self.drawn(&el, &bind) {
-                out.extend(d.found(&el));
-                queue.extend(d.bound.iter().cloned());
+            };
+            out.extend(d.found(&e.el));
+            for (id, e) in &d.bound {
+                if seen.len() < MAX_BOUND && seen.insert(id.clone()) {
+                    queue.push((id.clone(), e.clone()));
+                }
             }
         }
         out
@@ -775,5 +862,42 @@ mod tests {
         ] {
             assert!(got.contains(&want), "{want:?} in {got:?}");
         }
+    }
+
+    /// What a [`Walk`] keeps is held to a size: an element that binds more
+    /// than that is refused, and one checked after it has room again.
+    #[test]
+    fn a_walk_keeps_only_so_much() {
+        let mut objects: BTreeMap<String, std::sync::Arc<Value>> = BTreeMap::new();
+        let mut add = |children: Vec<Value>| {
+            let v = json!({ "kind": "element", "inputs": { "a": {} },
+                "node": { "type": "core://Column", "children": children } });
+            let id = construct_elements::object_id(&v);
+            objects.insert(id.clone(), std::sync::Arc::new(v));
+            id
+        };
+        let open = |el: &str, a: String| {
+            json!({ "type": "core://Button", "on_click": { "intent": "action.navigation.open",
+                "ref": { "name": "x", "el": el }, "bind": { "a": a } } })
+        };
+        let last = add(vec![
+            json!({ "type": "core://Text", "value_expr": "$in.a" }),
+        ]);
+        // Each passes about 1 MB on.
+        let middle: Vec<String> = (0..40)
+            .map(|m| {
+                let texts = (0..20).map(|i| format!("{m} {i} {}", "x".repeat(50_000)));
+                add(texts.map(|t| open(&last, t)).collect())
+            })
+            .collect();
+        let links = |n: usize| middle[..n].iter().map(|m| open(m, "b".into())).collect();
+        let (few, many) = (add(links(4)), add(links(40)));
+
+        let mut walk = Walk::new(&objects, &|_| false);
+        walk.reached(&few).unwrap();
+        let e = walk.reached(&many).unwrap_err();
+        assert!(e.contains("passes too much on"), "{e}");
+        assert!(walk.bytes < MAX_WALK_BYTES + (2 << 20), "{}", walk.bytes);
+        walk.reached(&few).unwrap();
     }
 }
