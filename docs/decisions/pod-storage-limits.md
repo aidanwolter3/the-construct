@@ -100,3 +100,11 @@ JSON levels (`MAX_EXPANDED_DEPTH`; the renderer refuses a layout over 256 nodes 
 children is two levels), checked as children are spliced and on the result. A `core://Match` by a binding also charged
 its value once but held a copy per case, so 2,000 cases and a 1.5 MB argument were 3 GB: each copy now counts toward the
 expansion's work. Considered: larger stacks or growing them, which only moves the depth that ends the server.
+
+**Update (2026-12-31, security audit): so does what the check on writes below outward keeps.** That check draws every
+layout the inputs of a moved name are passed on to, and it remembered each one with all it binds, for the name as it is
+and for its earlier versions together. A layout that passes its input on from 490 buttons, linked from home with 95
+different texts, made two saves of home hold 300 MB, and each version it looked back on added more, from any temporary
+pod. `construct::adopted::Walk` now keeps each different binding once, at most 16 MiB in all, and lets go of what
+earlier elements left before the next one. A write that needs more is refused. Considered: counting repeated buttons
+towards the limit of 500 instances, which would refuse long screens whose buttons all open the same thing.
