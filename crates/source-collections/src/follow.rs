@@ -309,9 +309,15 @@ fn wave_step(
             else {
                 continue;
             };
-            // A count by a datetime field matches by the day it falls on.
+            // A count or a rollup by a datetime key matches by the day it
+            // falls on.
             let count_kind = match c {
-                Compute::Count { key, .. } => tdef.by_id(key).map(|f| f.kind),
+                Compute::Count { key, .. }
+                | Compute::Rollup {
+                    via: key,
+                    from: Some(_),
+                    ..
+                } => tdef.by_id(key).map(|f| f.kind),
                 _ => None,
             };
             let (key, relevant) = match c {
@@ -376,8 +382,11 @@ fn wave_step(
             .filter_map(|((_, f, i), ks)| {
                 let (from, mode) = match def.by_id(f)?.compute.get(*i)? {
                     Compute::Lookup { from, mode, .. } => (from, *mode),
-                    Compute::Count { from, .. } => (from, Match::Exact),
-                    Compute::Rollup { .. } => {
+                    Compute::Count { from, .. }
+                    | Compute::Rollup {
+                        from: Some(from), ..
+                    } => (from, Match::Exact),
+                    Compute::Rollup { from: None, .. } => {
                         return Some((f, Rows::Ids(ks.iter().cloned().collect())));
                     }
                     Compute::Expr { .. } | Compute::Model { .. } | Compute::Subject { .. } => {
@@ -433,7 +442,7 @@ fn wave_step(
 enum Rows<'a> {
     /// Those whose `from` matches one of the keys.
     From(&'a String, Vec<lookup::KeyMatcher>),
-    /// Those with one of these ids (a rollup's parents).
+    /// Those with one of these ids (the rows a rollup's `via` points at).
     Ids(HashSet<String>),
 }
 

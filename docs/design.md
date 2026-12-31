@@ -734,8 +734,8 @@ restorable for 30 days, and a write from an offline device made under an older d
 #### What else a collection can do
 
 - **Computed fields**: `expr` (a small expression), `lookup` (a value from another collection, kept as editable
-  rules), `count` and `rollup` (over rows that point here), `model` (a model's answer, in the background). Lookups
-  and counts are live: a change to the rows they read recomputes what it affects.
+  rules), `count` and `rollup` (over rows that point here or share a value), `model` (a model's answer, in the
+  background). Lookups and counts are live: a change to the rows they read recomputes what it affects.
 - **Views**: small derived lists (`collection:<c>:view:<v>`), filtered, dated ("upcoming") and limited.
 - **Actions**: insert-from-query, update-all and delete-all actions a button can run (add a recipe to the grocery
   list).

@@ -401,7 +401,11 @@ never writes code: it declares typed fields (`text`, `number`, `bool`, `date`, `
 - **Rollups.** `{kind: "rollup", collection, via, op: count|sum|min|max|any|list, field?, where?}` aggregates the
   rows of another collection whose ref `via` points at this row (and that match `where`): a count, a sum (numbers,
   or quantities), the smallest or largest number, whether there is any, or the distinct values as a ", " list. The
-  field's only kind, live like a count; prefer it to `count` for new fields.
+  field's only kind, live like a count. With `from` (a field of this row) and `key` (a field of those rows) instead
+  of `via`, it takes the rows whose `key` equals `from`, matched as a `count` matches them, so two collections that
+  share a name, a week or a date need no ref between them: `{kind: "rollup", from: "name", collection: "books", key:
+  "shelf", op: "sum", field: "pages"}`. `count` is that rollup with `op: "count"`, by its older name. Decision
+  [`rollup-by-key`](decisions/rollup-by-key.md).
 - **Quantities.** A `quantity` field parses text such as "1 1/2 cups", "2 Tbsp", "1 (14 oz) can", "1/4 cup plus 2
   tbsp" or "a pinch" (no model), stores `{amount, unit}`, and serves `<name>_text` ("1 1/2 cups", "2 Tbsp": one spelling per unit, so bind it rather than the text as
   written). Text that
