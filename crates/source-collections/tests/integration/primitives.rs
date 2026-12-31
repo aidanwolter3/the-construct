@@ -1500,3 +1500,161 @@ async fn a_count_and_a_rollup_with_not_follow_the_other_rows() {
     assert_eq!(status, StatusCode::OK, "{v}");
     assert_eq!(left().await, (json!(1), json!(1)));
 }
+
+/// A rollup by key (decision `rollup-by-key`): no ref between the
+/// collections, every op, live from both sides, and the same number a
+/// count gives.
+#[tokio::test]
+async fn a_rollup_by_key_aggregates_the_rows_sharing_a_value() {
+    let pod = pod();
+    ok(
+        &pod,
+        "define_collection",
+        json!({"name": "books", "fields": [
+            {"name": "title", "type": "text"},
+            {"name": "shelf", "type": "text", "optional": true},
+            {"name": "pages", "type": "number", "default": 0},
+            {"name": "read", "type": "bool", "default": false},
+            {"name": "bought", "type": "datetime", "optional": true}]}),
+    )
+    .await;
+    let by = |op: &str, field: Option<&str>| {
+        let mut c = json!({"kind": "rollup", "from": "name", "collection": "books",
+            "key": "shelf", "op": op});
+        if let Some(f) = field {
+            c["field"] = json!(f);
+        }
+        c
+    };
+    let mut unread = by("any", None);
+    unread["where"] = json!([{"field": "read", "equals": "false"}]);
+    ok(
+        &pod,
+        "define_collection",
+        json!({"name": "shelves", "fields": [
+            {"name": "name", "type": "text"},
+            {"name": "day", "type": "date", "optional": true},
+            {"name": "books", "type": "number", "default": 0, "compute": by("count", None)},
+            {"name": "books_too", "type": "number", "default": 0,
+             "compute": {"kind": "count", "from": "name", "collection": "books", "key": "shelf"}},
+            {"name": "pages", "type": "number", "default": 0, "compute": by("sum", Some("pages"))},
+            {"name": "longest", "type": "number", "optional": true,
+             "compute": by("max", Some("pages"))},
+            {"name": "titles", "type": "text", "optional": true,
+             "compute": by("list", Some("title"))},
+            {"name": "unread", "type": "bool", "default": false, "compute": unread},
+            {"name": "bought_that_day", "type": "text", "optional": true,
+             "compute": {"kind": "rollup", "from": "day", "collection": "books",
+                         "key": "bought", "op": "list", "field": "title"}}]}),
+    )
+    .await;
+    let d = ok(
+        &pod,
+        "describe_collection",
+        json!({"collection": "shelves"}),
+    )
+    .await;
+    assert_eq!(
+        d["definition"]["fields"][4]["compute"],
+        by("sum", Some("pages")),
+        "described as given: {d}"
+    );
+
+    let sea = add(
+        &pod,
+        "shelves",
+        json!({"name": "Sea stories", "day": "2026-05-02"}),
+    )
+    .await;
+    let atlas = add(
+        &pod,
+        "books",
+        json!({"title": "Tide Atlas", "shelf": "sea  Stories", "pages": 120,
+            "bought": "2026-05-02T18:30"}),
+    )
+    .await;
+    add(
+        &pod,
+        "books",
+        json!({"title": "Harbour Lights", "shelf": "Sea stories", "pages": 300, "read": true}),
+    )
+    .await;
+    // On no shelf: in no answer.
+    add(&pod, "books", json!({"title": "Loose Leaves", "pages": 9})).await;
+    let read = |fields: &'static [&'static str]| {
+        let (pod, sea) = (&pod, &sea);
+        async move {
+            let r = row(pod, "shelves", "id", sea).await;
+            fields.iter().map(|f| r[*f].clone()).collect::<Vec<_>>()
+        }
+    };
+    const ALL: &[&str] = &[
+        "books",
+        "books_too",
+        "pages",
+        "longest",
+        "titles",
+        "unread",
+        "bought_that_day",
+    ];
+    assert_eq!(
+        json!(read(ALL).await),
+        json!([
+            2,
+            2,
+            420,
+            300,
+            "Tide Atlas, Harbour Lights",
+            true,
+            "Tide Atlas"
+        ])
+    );
+
+    // Live from the books' side: a field, a condition, then the key.
+    let change = |c: &'static str, body: Value| {
+        let pod = &pod;
+        async move {
+            let (status, v) = post(pod, c, "update", body).await;
+            assert_eq!(status, StatusCode::OK, "{v}");
+        }
+    };
+    change("books", json!({"id": atlas, "pages": 400, "read": true})).await;
+    assert_eq!(
+        json!(read(&["pages", "longest", "unread"]).await),
+        json!([700, 400, false])
+    );
+    change("books", json!({"id": atlas, "shelf": "Maps"})).await;
+    assert_eq!(
+        json!(read(&["books", "books_too", "pages", "titles"]).await),
+        json!([1, 1, 300, "Harbour Lights"])
+    );
+    // And from the shelf's own: another name, then one no book has.
+    change("shelves", json!({"id": sea, "name": "maps"})).await;
+    assert_eq!(
+        json!(read(&["books", "pages", "titles"]).await),
+        json!([1, 400, "Tide Atlas"])
+    );
+    change("shelves", json!({"id": sea, "name": "Empty"})).await;
+    assert_eq!(
+        json!(read(&["books", "pages", "longest", "titles", "unread"]).await),
+        json!([0, 0, null, null, false])
+    );
+
+    // Refused: both forms at once, half of one, a key that isn't a field.
+    for bad in [
+        json!({"kind": "rollup", "collection": "books", "via": "shelf", "from": "name",
+            "key": "shelf", "op": "count"}),
+        json!({"kind": "rollup", "collection": "books", "from": "name", "op": "count"}),
+        json!({"kind": "rollup", "collection": "books", "key": "shelf", "op": "count"}),
+        json!({"kind": "rollup", "collection": "books", "from": "name", "key": "nope", "op": "count"}),
+        json!({"kind": "rollup", "collection": "books", "from": "nope", "key": "shelf", "op": "count"}),
+    ] {
+        refused(
+            &pod,
+            "apply_change",
+            json!({"collection": "shelves", "changes": [
+                {"op": "add_field", "name": "x", "type": "number", "optional": true, "compute": bad}]}),
+        )
+        .await;
+    }
+}

@@ -395,14 +395,14 @@ pub fn eval_expr(
 #[derive(Debug, Default)]
 pub struct Lookups {
     rules: BTreeMap<(String, usize), Rules>,
-    counts: BTreeMap<(String, usize), HashMap<String, i64>>,
     rollups: BTreeMap<(String, usize), HashMap<String, Vec<Value>>>,
 }
 
 impl Lookups {
-    /// Rollup kind `i` of `field`: the values it aggregates (the rolled-up
-    /// field's, or `true` per row without a field) of the live rows of its
-    /// collection matching its conditions, by the row id their `via` holds.
+    /// Rollup or count kind `i` of `field`: the values it aggregates (the
+    /// rolled-up field's, or `true` per row without a field) of the live
+    /// rows of its collection matching its conditions, by the row id their
+    /// `via` holds or by their normalized key.
     fn rollups(
         &mut self,
         conn: &Connection,
@@ -417,22 +417,6 @@ impl Lookups {
         Ok(&self.rollups[&k])
     }
 
-    /// Count kind `i` of `field`: the live rows of its collection matching
-    /// its conditions, by normalized key.
-    fn counts(
-        &mut self,
-        conn: &Connection,
-        field: &Field,
-        i: usize,
-    ) -> rusqlite::Result<&HashMap<String, i64>> {
-        let k = (field.id.clone(), i);
-        if !self.counts.contains_key(&k) {
-            let c = count_index(conn, &field.compute[i])?;
-            self.counts.insert(k.clone(), c);
-        }
-        Ok(&self.counts[&k])
-    }
-
     fn rules(&mut self, conn: &Connection, field: &Field, i: usize) -> rusqlite::Result<&Rules> {
         let k = (field.id.clone(), i);
         if !self.rules.contains_key(&k) {
@@ -443,19 +427,30 @@ impl Lookups {
     }
 }
 
-/// The live rows of a count's collection that match its conditions, by
-/// their normalized key (empty for another kind, or when the collection or
-/// key is gone).
-fn count_index(conn: &Connection, compute: &Compute) -> rusqlite::Result<HashMap<String, i64>> {
-    let mut out = HashMap::new();
-    let Compute::Count {
-        collection,
-        key,
-        conditions,
-        ..
-    } = compute
-    else {
-        return Ok(out);
+/// The rows a rollup or a count reads, grouped by the id their `via` holds
+/// or by their normalized key (see [`Lookups::rollups`]; empty for another
+/// kind, or when the collection or that field is gone).
+fn rollup_index(
+    conn: &Connection,
+    compute: &Compute,
+) -> rusqlite::Result<HashMap<String, Vec<Value>>> {
+    let mut out: HashMap<String, Vec<Value>> = HashMap::new();
+    let (collection, key, by_key, field, conditions) = match compute {
+        Compute::Rollup {
+            collection,
+            via,
+            from,
+            field,
+            conditions,
+            ..
+        } => (collection, via, from.is_some(), field.as_ref(), conditions),
+        Compute::Count {
+            collection,
+            key,
+            conditions,
+            ..
+        } => (collection, key, true, None, conditions),
+        _ => return Ok(out),
     };
     let Some((_, other)) = db::latest_def(conn, collection)? else {
         return Ok(out);
@@ -463,51 +458,16 @@ fn count_index(conn: &Connection, compute: &Compute) -> rusqlite::Result<HashMap
     let Some(kf) = other.by_id(key).filter(|f| f.live()) else {
         return Ok(out);
     };
+    let vf = field.and_then(|f| other.by_id(f)).filter(|f| f.live());
     for r in db::all_rows(conn, collection, false)? {
-        let k = r
-            .values
-            .get(&kf.id)
-            .cloned()
-            .unwrap_or_else(|| kf.empty_value());
-        let Some(k) = lookup::count_key(kf.kind, &k) else {
-            continue;
+        let held = r.values.get(&kf.id);
+        let group = if by_key {
+            let v = held.cloned().unwrap_or_else(|| kf.empty_value());
+            lookup::count_key(kf.kind, &v).map(|k| model::cache_key(&k))
+        } else {
+            held.and_then(Value::as_str).map(str::to_owned)
         };
-        if conditions.iter().all(|c| c.matches(&other, &r.values)) {
-            *out.entry(model::cache_key(&k)).or_insert(0) += 1;
-        }
-    }
-    Ok(out)
-}
-
-/// The rows a rollup reads, grouped by the id their `via` holds (see
-/// [`Lookups::rollups`]).
-fn rollup_index(
-    conn: &Connection,
-    compute: &Compute,
-) -> rusqlite::Result<HashMap<String, Vec<Value>>> {
-    let mut out: HashMap<String, Vec<Value>> = HashMap::new();
-    let Compute::Rollup {
-        collection,
-        via,
-        field,
-        conditions,
-        ..
-    } = compute
-    else {
-        return Ok(out);
-    };
-    let Some((_, other)) = db::latest_def(conn, collection)? else {
-        return Ok(out);
-    };
-    if other.by_id(via).filter(|f| f.live()).is_none() {
-        return Ok(out);
-    }
-    let vf = field
-        .as_ref()
-        .and_then(|f| other.by_id(f))
-        .filter(|f| f.live());
-    for r in db::all_rows(conn, collection, false)? {
-        let Some(parent) = r.values.get(via).and_then(Value::as_str) else {
+        let Some(group) = group else {
             continue;
         };
         if !conditions.iter().all(|c| c.matches(&other, &r.values)) {
@@ -521,7 +481,7 @@ fn rollup_index(
                 .unwrap_or_else(|| f.empty_value()),
             None => json!(true),
         };
-        out.entry(parent.to_owned()).or_default().push(v);
+        out.entry(group).or_default().push(v);
     }
     Ok(out)
 }
@@ -636,28 +596,29 @@ fn answer(
                     return Ok(Answer::Now(v));
                 }
             }
-            Compute::Count { from, .. } => {
-                let n = match lookup::text_of(&value_of(def, from, &values)) {
-                    Some(input) => lookups
-                        .counts(conn, field, i)?
-                        .get(&model::cache_key(&input))
-                        .copied()
-                        .unwrap_or(0),
-                    None => 0,
+            Compute::Count { .. } | Compute::Rollup { .. } => {
+                let (op, from) = match c {
+                    Compute::Rollup { op, from, .. } => (*op, from.as_ref()),
+                    Compute::Count { from, .. } => (model::RollupOp::Count, Some(from)),
+                    _ => unreachable!("matched above"),
                 };
-                return Ok(Answer::Now(json!(n)));
-            }
-            Compute::Rollup { op, .. } => {
-                let empty = Vec::new();
+                let group = match from {
+                    Some(from) => {
+                        lookup::text_of(&value_of(def, from, &values)).map(|t| model::cache_key(&t))
+                    }
+                    None => Some(row.id.clone()),
+                };
                 let index = lookups.rollups(conn, field, i)?;
-                let values = index.get(&row.id).unwrap_or(&empty);
-                return Ok(match aggregate(*op, field.kind, values) {
-                    Some(v) => match model::coerce(field, &v, max_chars) {
-                        Ok(Some(v)) => Answer::Now(v),
-                        _ => Answer::None,
+                let rows = group.and_then(|g| index.get(&g));
+                return Ok(
+                    match aggregate(op, field.kind, rows.map_or(&[], Vec::as_slice)) {
+                        Some(v) => match model::coerce(field, &v, max_chars) {
+                            Ok(Some(v)) => Answer::Now(v),
+                            _ => Answer::None,
+                        },
+                        None => Answer::None,
                     },
-                    None => Answer::None,
-                });
+                );
             }
             Compute::Model { from, .. } => {
                 let Some((texts, key)) = inputs(def, from, &values) else {

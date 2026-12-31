@@ -209,11 +209,10 @@ pub enum Compute {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         learn: bool,
     },
-    /// The number of live rows of collection `collection` whose `key`
-    /// equals field `from` (as an `exact` lookup matches: ignoring case and
-    /// spacing) and which match every condition of `conditions` (decision
-    /// `live-computed-fields`, [`crate::follow`]). A number field's only
-    /// kind; kept up to date as those rows change.
+    /// A [`Compute::Rollup`] by key with op `count`, by its older name: the
+    /// number of live rows of collection `collection` whose `key` equals
+    /// field `from` and which match every condition of `conditions`
+    /// (decision `live-computed-fields`). A number field's only kind.
     Count {
         from: String,
         collection: String,
@@ -221,15 +220,22 @@ pub enum Compute {
         #[serde(rename = "where", default, skip_serializing_if = "Vec::is_empty")]
         conditions: Vec<Condition>,
     },
-    /// An aggregate over the live rows of collection `collection` whose ref
-    /// field `via` points at this row and which match every condition
-    /// (decision `collection-primitives`): their number, the sum, smallest
-    /// or largest of field `field`, whether there is any, or the distinct
-    /// values of `field` as a list. The field's only kind; live like a
-    /// count ([`crate::follow`]).
+    /// An aggregate over the live rows of collection `collection` that
+    /// belong to this row and match every condition (decision
+    /// `collection-primitives`): their number, the sum, smallest or largest
+    /// of field `field`, whether there is any, or the distinct values of
+    /// `field` as a list. The field's only kind; kept up to date as those
+    /// rows change ([`crate::follow`]).
+    ///
+    /// Without `from`, they are the rows whose ref field `via` points at
+    /// this row. With it, those whose field `via` (written `key`) equals
+    /// this row's field `from`, as an `exact` lookup matches: ignoring case
+    /// and spacing (decision `rollup-by-key`).
     Rollup {
         collection: String,
         via: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<String>,
         op: RollupOp,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         field: Option<String>,
@@ -439,8 +445,8 @@ impl Compute {
             Compute::Lookup { from, .. }
             | Compute::Count { from, .. }
             | Compute::Subject { from, .. } => vec![from.clone()],
-            // The row's own id: no field.
-            Compute::Rollup { .. } => Vec::new(),
+            // Without `from`, the row's own id: no field.
+            Compute::Rollup { from, .. } => from.iter().cloned().collect(),
         }
     }
 
@@ -785,6 +791,7 @@ impl Definition {
             Compute::Rollup {
                 collection,
                 via,
+                from,
                 op,
                 field,
                 conditions,
@@ -795,7 +802,14 @@ impl Definition {
                         .map_or_else(|| id.to_owned(), |d| d.name_of(id))
                 };
                 let mut v = json!({ "kind": "rollup", "collection": collection,
-                    "via": other(via), "op": op.as_str() });
+                    "op": op.as_str() });
+                match from {
+                    Some(f) => {
+                        v["from"] = json!(self.name_of(f));
+                        v["key"] = json!(other(via));
+                    }
+                    None => v["via"] = json!(other(via)),
+                }
                 if let Some(f) = field {
                     v["field"] = json!(other(f));
                 }
@@ -1150,7 +1164,7 @@ fn parse_compute(
     };
     let shape = || {
         format!(
-            "field '{name}': compute is {{kind: \"expr\", expr}}, {{kind: \"model\", from, prompt}}, {{kind: \"lookup\", from, collection, key, value, match?, learn?}}, {{kind: \"lookup\", via, value}}, {{kind: \"count\", from, collection, key, where?}}, {{kind: \"rollup\", collection, via, op, field?, where?}}, {{kind: \"subject\", from, value}}, a list of those (tried in order) or null"
+            "field '{name}': compute is {{kind: \"expr\", expr}}, {{kind: \"model\", from, prompt}}, {{kind: \"lookup\", from, collection, key, value, match?, learn?}}, {{kind: \"lookup\", via, value}}, {{kind: \"count\", from, collection, key, where?}}, {{kind: \"rollup\", collection, via, op, field?, where?}}, {{kind: \"rollup\", from, collection, key, op, field?, where?}}, {{kind: \"subject\", from, value}}, a list of those (tried in order) or null"
         )
     };
     let Value::Object(o) = v else {
@@ -1433,7 +1447,19 @@ fn parse_compute(
                     )
                 })
             };
-            let via = other_id("via", arg("via")?)?;
+            let given = |k: &str| o.get(k).is_some_and(|v| !v.is_null());
+            // Its rows by a ref to this row (`via`), or by a key both have.
+            let (via, from) = if given("from") || given("key") {
+                if given("via") {
+                    return Err(format!(
+                        "field '{name}': a rollup takes \"via\" (a ref of '{collection}' pointing here) or \"from\" and \"key\" (a field here and the field of '{collection}' that equals it), not both"
+                    ));
+                }
+                let from = field_id(arg("from")?)?;
+                (other_id("key", arg("key")?)?, Some(from))
+            } else {
+                (other_id("via", arg("via")?)?, None)
+            };
             let op_text = arg("op")?;
             let op: RollupOp = serde_json::from_value(json!(op_text)).map_err(|_| {
                 format!(
@@ -1464,6 +1490,7 @@ fn parse_compute(
             Ok(Compute::Rollup {
                 collection,
                 via,
+                from,
                 op,
                 field,
                 conditions,
@@ -1510,6 +1537,7 @@ pub fn check_lookups(def: &Definition, defs: &Defs) -> Result<(), String> {
             if let Compute::Rollup {
                 collection,
                 via,
+                from,
                 op,
                 field,
                 conditions,
@@ -1520,6 +1548,7 @@ pub fn check_lookups(def: &Definition, defs: &Defs) -> Result<(), String> {
                     f,
                     collection,
                     via,
+                    from.is_some(),
                     *op,
                     field.as_deref(),
                     conditions,
@@ -1692,6 +1721,7 @@ fn check_rollup(
     f: &Field,
     collection: &str,
     via: &str,
+    by_key: bool,
     op: RollupOp,
     field: Option<&str>,
     conditions: &[Condition],
@@ -1714,7 +1744,7 @@ fn check_rollup(
         })
     };
     let v = live(via)?;
-    if v.kind != Kind::Ref || v.collection.as_deref() != Some(def.name.as_str()) {
+    if !by_key && (v.kind != Kind::Ref || v.collection.as_deref() != Some(def.name.as_str())) {
         return Err(format!(
             "{at}: the rollup's via '{}' of '{collection}' must be a ref field pointing at '{}'",
             v.name, def.name
