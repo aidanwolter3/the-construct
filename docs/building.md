@@ -428,11 +428,15 @@ never writes code: it declares typed fields (`text`, `number`, `bool`, `date`, `
   many it `updated`. A call is one edit across both collections, undone with `undo_edit`; `run_action`
   runs one over MCP. Decision
   [`collection-primitives`](decisions/collection-primitives.md).
-- **Reminders.** `apply_change {op: add_reminder, field: "due", title: "Due today: {title}", unless: {field:
-  "done", equals: true}, at?: "09:00"}` notifies once per row when its field is reached, in the pod's time zone
+- **Reminders.** `apply_change {op: add_reminder, field: "due", title: "Due today: {title}", where: {field:
+  "done", equals: false}, at?: "09:00"}` notifies once per row when its field is reached, in the pod's time zone
   (`set_time_zone`): a `date` field at `at`, a `datetime` field at the time in the value (`at` when it has none).
-  Decisions [`collection-reminders`](decisions/collection-reminders.md) and
-  [`reminders-take-datetimes`](decisions/reminders-take-datetimes.md).
+  Only rows that match every condition of `where` at that moment notify (at most 10, as a view's: `[{field: "done",
+  equals: false}, {field: "optional", equals: false}]`). `unless: {field, equals}` is one condition that holds a
+  notification back, the older way to write one with `not: true`. Decisions
+  [`collection-reminders`](decisions/collection-reminders.md),
+  [`reminders-take-datetimes`](decisions/reminders-take-datetimes.md) and
+  [`reminders-take-where`](decisions/reminders-take-where.md).
 - **Row edits by Claude.** `edit_rows` (imports, backfills) first answers a preview and a confirm token, which Claude
   shows the user before applying with `edit_rows {collection, confirm}` (the pod keeps the previewed edits for an
   hour, so they aren't sent twice); `undo_edit` reverts it. The edits are inline, or a file: `url` (fetched with the

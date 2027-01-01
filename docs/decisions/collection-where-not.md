@@ -1,5 +1,7 @@
 # Every `where` on a collection's rows takes `not`, and one function reads them
 
+Superseded in part by [reminders-take-where](reminders-take-where.md): a reminder takes `where` too.
+
 Date: 2026-12-25. Related: [collection-views](collection-views.md), [collection-primitives](collection-primitives.md),
 [live-computed-fields](live-computed-fields.md), [research-per-row](research-per-row.md),
 [ical-feeds](ical-feeds.md), [list-where-all](list-where-all.md).

@@ -12,7 +12,7 @@
 //! | `{op: recompute_field, field}` | compute the field again for every row now (e.g. after changing how it computes; lookups and counts already follow the rows they read; a value only the model could answer stays) |
 //! | `{op: set_order, field?, descending?}` | the list order: a field or a list of fields, first key first (none: oldest first) |
 //! | `{op: set_title, title}` | the collection's title |
-//! | `{op: add_reminder, field, title, body?, at?, unless?, label?, app?}` | notify when a row's date is reached (decision `collection-reminders`) |
+//! | `{op: add_reminder, field, title, body?, at?, where?, unless?, label?, app?}` | notify when a row's date is reached (decision `collection-reminders`) |
 //! | `{op: update_reminder, reminder, ...}` | change what it names |
 //! | `{op: remove_reminder, reminder}` | stop it |
 //! | `{op: set_filler, filler}` | add a filler, or change the one `filler.id` names (decision `collection-fillers`; [`crate::filler::parse`]) |

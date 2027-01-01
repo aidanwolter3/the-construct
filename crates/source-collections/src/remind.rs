@@ -2,16 +2,16 @@
 //! on a collection that notify the user when a row's date is reached ("tell
 //! me when a todo is due"), through the D52 pipeline. A reminder is data in
 //! the definition, not code: a date or datetime field, a time of day (for a
-//! value that names none, decision `reminders-take-datetimes`), an optional
-//! `unless` (a field equal to a value, such as `done = true`) and the
-//! notification's text with `{field}` placeholders.
+//! value that names none, decision `reminders-take-datetimes`), which rows
+//! (`where`, as a view's: decision `reminders-take-where`; or `unless`, one
+//! field equal to a value, such as `done = true`) and the notification's
+//! text with `{field}` placeholders.
 //!
 //! The host's scheduler polls the Collections adapter
 //! ([`crate::CollectionsAdapter`]'s `poll_notifications`, which calls
 //! [`run`]): a row notifies once per value, when that date at `at`, or the
 //! value's own time, in the pod's time zone ([`pod_core::tz`]) has passed,
-//! unless the `unless`
-//! matches then. `collections_reminders_sent` remembers what was sent, so a
+//! if it then matches `where` and not `unless`. `collections_reminders_sent` remembers what was sent, so a
 //! changed date notifies again and nothing notifies twice.
 //!
 //! Each reminder is a notification channel (its id) of the custom app that
@@ -32,7 +32,7 @@ use web_extract::when::{When, Zone};
 
 use crate::NAME;
 use crate::db::{self, Row};
-use crate::model::{self, Definition, Field, Kind};
+use crate::model::{self, Condition, Definition, Field, Kind};
 
 /// Most reminders per collection.
 pub const MAX_REMINDERS: usize = 5;
@@ -52,7 +52,8 @@ pub const MAX_WAIT: Duration = Duration::from_secs(900);
 /// How long between polls when no collection has a reminder.
 pub const IDLE_WAIT: Duration = Duration::from_secs(3600);
 
-/// "Unless field `field` equals `equals`" (`null`: unless it is empty).
+/// "Unless field `field` equals `equals`" (`null`: unless it is empty): a
+/// `where` of one condition with `not`, by its older name.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Unless {
     /// A field id.
@@ -70,6 +71,10 @@ pub struct Reminder {
     pub field: String,
     /// `HH:MM` in the pod's time zone, for a value with no time of its own.
     pub at: String,
+    /// Only rows that match every condition (field ids) when it is due, as a
+    /// view's.
+    #[serde(rename = "where", default, skip_serializing_if = "Vec::is_empty")]
+    pub conditions: Vec<Condition>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unless: Option<Unless>,
     /// The channel's title in the notification settings.
@@ -91,6 +96,7 @@ impl Reminder {
     /// The field ids it reads.
     pub fn sources(&self) -> Vec<String> {
         let mut out = vec![self.field.clone()];
+        out.extend(self.conditions.iter().map(|c| c.field.clone()));
         if let Some(u) = &self.unless {
             out.push(u.field.clone());
         }
@@ -101,6 +107,9 @@ impl Reminder {
     pub fn describe(&self, def: &Definition) -> Value {
         let mut v = json!({ "id": self.id, "field": def.name_of(&self.field), "at": self.at,
             "label": self.label, "title": self.title });
+        if !self.conditions.is_empty() {
+            v["where"] = model::conditions_json(&self.conditions, &|id| def.name_of(id));
+        }
         if let Some(u) = &self.unless {
             v["unless"] = json!({ "field": def.name_of(&u.field), "equals": u.equals });
         }
@@ -194,6 +203,12 @@ fn apply_spec(def: &Definition, r: &mut Reminder, op: &Value) -> Result<(), Stri
         }
         r.at = at.to_owned();
     }
+    if let Some(v) = op.get("where") {
+        r.conditions = model::parse_conditions(Some(v), model::MAX_CONDITIONS, &|n| {
+            live_field(def, n, "where").map(|f| f.id.clone())
+        })
+        .map_err(|e| format!("\"where\": {}", e.why))?;
+    }
     match op.get("unless") {
         None => {}
         Some(Value::Null) => r.unless = None,
@@ -248,7 +263,7 @@ fn apply_spec(def: &Definition, r: &mut Reminder, op: &Value) -> Result<(), Stri
     Ok(())
 }
 
-/// `{op: add_reminder, field, title, body?, at?, unless?, label?, app?}`.
+/// `{op: add_reminder, field, title, body?, at?, where?, unless?, label?, app?}`.
 pub fn add(def: &mut Definition, op: &Value, now: i64) -> Result<(), String> {
     if def.reminders.len() >= MAX_REMINDERS {
         return Err(format!(
@@ -262,6 +277,7 @@ pub fn add(def: &mut Definition, op: &Value, now: i64) -> Result<(), String> {
         id: db::new_id("n"),
         field: String::new(),
         at: DEFAULT_AT.into(),
+        conditions: Vec::new(),
         unless: None,
         label: String::new(),
         title: String::new(),
@@ -433,6 +449,9 @@ pub fn due(
                 None => continue,
             },
         };
+        if !r.conditions.iter().all(|c| c.matches(def, &row.values)) {
+            continue;
+        }
         if let Some((f, equals)) = unless
             && value_of(f, &row.values) == *equals
         {
@@ -765,6 +784,115 @@ mod tests {
             owed.iter().map(|d| d.row_id.as_str()).collect::<Vec<_>>(),
             ["c"]
         );
+    }
+
+    #[test]
+    fn where_keeps_the_rows_every_condition_matches() {
+        let tz = zone("America/Denver");
+        let mut def = todos();
+        for spec in [
+            json!({"name": "someday", "type": "bool", "default": false}),
+            json!({"name": "list", "type": "text", "optional": true}),
+        ] {
+            let id = format!("f{}", def.next_field);
+            def.fields.push(model::parse_field(&spec, id, 99).unwrap());
+            def.next_field += 1;
+        }
+        let spec = json!([
+            {"field": "done", "equals": "false"},
+            {"field": "someday", "equals": "true", "not": true},
+            {"field": "list", "equals": "", "not": true},
+        ]);
+        add(
+            &mut def,
+            &json!({"field": "due", "title": "{title}", "where": spec}),
+            ts("2026-11-01T12:00:00Z"),
+        )
+        .unwrap();
+        check(&def).unwrap();
+        let rows = [
+            row(
+                "home",
+                json!({"f1": "Rent", "f3": "2026-11-04", "f5": "Home"}),
+            ),
+            row(
+                "done",
+                json!({"f1": "Ticked", "f2": true, "f3": "2026-11-04", "f5": "Home"}),
+            ),
+            row(
+                "someday",
+                json!({"f1": "Attic", "f3": "2026-11-04", "f4": true, "f5": "Home"}),
+            ),
+            row("no list", json!({"f1": "Loose", "f3": "2026-11-04"})),
+            row(
+                "done, later",
+                json!({"f1": "Early", "f2": true, "f3": "2026-11-05", "f5": "Home"}),
+            ),
+        ];
+        let owed = |def: &Definition| {
+            let (owed, next) = due(
+                def,
+                &def.reminders[0],
+                &rows,
+                &tz,
+                ts("2026-11-04T17:00:00Z"),
+            );
+            let ids: Vec<String> = owed.into_iter().map(|d| d.row_id).collect();
+            (ids, next)
+        };
+        // A row that doesn't match isn't waited for either.
+        assert_eq!(owed(&def), (vec!["home".to_owned()], None));
+
+        // Claude reads back what it can give again; stored by field id.
+        let r = def.reminders[0].clone();
+        assert_eq!(r.describe(&def)["where"], spec);
+        let stored = serde_json::to_value(&r).unwrap();
+        assert_eq!(
+            stored["where"][0],
+            json!({"field": "f2", "equals": "false"})
+        );
+        assert_eq!(serde_json::from_value::<Reminder>(stored).unwrap(), r);
+
+        // `unless` beside it holds back too; each stays until it is named.
+        update(
+            &mut def,
+            &json!({"reminder": r.id, "unless": {"field": "title", "equals": "Rent"}}),
+        )
+        .unwrap();
+        assert_eq!(def.reminders[0].conditions, r.conditions);
+        assert!(owed(&def).0.is_empty());
+        update(
+            &mut def,
+            &json!({"reminder": r.id, "unless": null, "where": null}),
+        )
+        .unwrap();
+        assert_eq!(owed(&def).0.len(), 4);
+        // A reminder without `where` is stored as before.
+        assert!(
+            serde_json::to_value(&def.reminders[0])
+                .unwrap()
+                .get("where")
+                .is_none()
+        );
+
+        // A field a condition reads can't be removed under it, and a
+        // condition has to be one.
+        update(
+            &mut def,
+            &json!({"reminder": r.id, "where": {"field": "someday", "equals": false}}),
+        )
+        .unwrap();
+        def.fields[3].removed_at = Some(1);
+        assert!(check(&def).unwrap_err().contains("someday"));
+        def.fields[3].removed_at = None;
+        for (bad, why) in [
+            (json!({"field": "nope", "equals": "x"}), "nope"),
+            (json!({"field": "done"}), "needs equals"),
+            (json!("done"), "where"),
+        ] {
+            let e = update(&mut def, &json!({"reminder": r.id, "where": bad})).unwrap_err();
+            assert!(e.contains("where") && e.contains(why), "{e}");
+        }
     }
 
     #[test]
