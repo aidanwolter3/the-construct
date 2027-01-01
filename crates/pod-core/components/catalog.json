@@ -225,7 +225,7 @@
   },
   "title_meta": {
     "category": "row",
-    "use_when": "A bold title over one muted line, which can hide while its field is empty: a name and its details, a choice and its hint, or (style Title, weight SemiBold) a sheet's heading over a sentence."
+    "use_when": "A bold title over one line, muted or not, that can hide while empty, count a list or be Markdown: a name and details, a term and definition, or (style Title, weight SemiBold) a sheet's heading."
   },
   "titled_section": {
     "category": "container",
