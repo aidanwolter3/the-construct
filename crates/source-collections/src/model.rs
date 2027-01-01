@@ -296,7 +296,8 @@ impl RollupOp {
 }
 
 /// A `where` condition on a collection's rows (a view, a count or rollup, a
-/// filler's `for_each` and `keep`, a calendar feed): field `field` (an id),
+/// filler's `for_each` and `keep`, a calendar feed, an alert, a reminder):
+/// field `field` (an id),
 /// as text, equals `equals`, or with `not` doesn't, as a layout's `where`
 /// compares (a bool reads "true" or "false", a number its digits, an empty
 /// field its default). [`parse_conditions`] reads them all.

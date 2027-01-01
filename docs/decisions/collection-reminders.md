@@ -1,7 +1,8 @@
 # Collections remind the user through declarative rules, and the pod has an IANA time zone
 
 Superseded in part by [notification-owner](notification-owner.md): a reminder without an `app` belongs to the layout that shows its collection;
-and by [reminders-take-datetimes](reminders-take-datetimes.md): `field` may be a `datetime`.
+and by [reminders-take-datetimes](reminders-take-datetimes.md): `field` may be a `datetime`;
+and by [reminders-take-where](reminders-take-where.md): a reminder takes `where`, the conditions a view takes.
 
 Date: 2026-11-04. Related: D52 ([`notifications.md`](../notifications.md)), [collections](collections.md) (open
 question 3), [collection-computed-fields](collection-computed-fields.md), [watcher](watcher.md), issue #57, issue #66.

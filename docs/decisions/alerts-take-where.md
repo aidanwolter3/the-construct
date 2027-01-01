@@ -1,5 +1,7 @@
 # An alert takes `where`, the conditions the rest of a collection takes
 
+Superseded in part by [reminders-take-where](reminders-take-where.md): a reminder takes `where` too.
+
 Date: 2026-12-26. Related: [collection-where-not](collection-where-not.md), [collection-fillers](collection-fillers.md),
 [collection-views](collection-views.md), [shopping-kit](shopping-kit.md).
 
