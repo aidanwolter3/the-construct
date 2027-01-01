@@ -395,26 +395,54 @@ pub fn eval_expr(
 #[derive(Debug, Default)]
 pub struct Lookups {
     rules: BTreeMap<(String, usize), Rules>,
-    rollups: BTreeMap<(String, usize), HashMap<String, Vec<Value>>>,
+    rollups: BTreeMap<(String, usize), Rolled>,
+}
+
+/// One rollup or count: the values it aggregates, by group, and the answers
+/// worked out so far. Any number of rows may share a group (a rollup by
+/// key), so a group is aggregated once, not once for each of them.
+#[derive(Debug, Default)]
+struct Rolled {
+    groups: HashMap<String, Vec<Value>>,
+    answers: HashMap<String, Option<Value>>,
 }
 
 impl Lookups {
-    /// Rollup or count kind `i` of `field`: the values it aggregates (the
-    /// rolled-up field's, or `true` per row without a field) of the live
-    /// rows of its collection matching its conditions, by the row id their
-    /// `via` holds or by their normalized key.
-    fn rollups(
+    /// What rollup or count kind `i` of `field` answers for the rows of
+    /// `group` (an id, or a normalized key; `None`: no rows), as the field
+    /// stores it.
+    fn rolled_up(
         &mut self,
         conn: &Connection,
         field: &Field,
         i: usize,
-    ) -> rusqlite::Result<&HashMap<String, Vec<Value>>> {
+        op: model::RollupOp,
+        group: Option<String>,
+        max_chars: usize,
+    ) -> rusqlite::Result<Option<Value>> {
         let k = (field.id.clone(), i);
         if !self.rollups.contains_key(&k) {
-            let c = rollup_index(conn, &field.compute[i])?;
-            self.rollups.insert(k.clone(), c);
+            let rolled = Rolled {
+                groups: rollup_index(conn, &field.compute[i])?,
+                ..Rolled::default()
+            };
+            self.rollups.insert(k.clone(), rolled);
         }
-        Ok(&self.rollups[&k])
+        let rolled = self.rollups.get_mut(&k).expect("inserted above");
+        let aggregated = |values: &[Value]| {
+            aggregate(op, field.kind, values)
+                .and_then(|v| model::coerce(field, &v, max_chars).ok().flatten())
+        };
+        // No rows: nothing to remember, and any number of such groups.
+        let Some((group, values)) = group.and_then(|g| rolled.groups.get(&g).map(|v| (g, v)))
+        else {
+            return Ok(aggregated(&[]));
+        };
+        Ok(rolled
+            .answers
+            .entry(group)
+            .or_insert_with(|| aggregated(values))
+            .clone())
     }
 
     fn rules(&mut self, conn: &Connection, field: &Field, i: usize) -> rusqlite::Result<&Rules> {
@@ -428,7 +456,8 @@ impl Lookups {
 }
 
 /// The rows a rollup or a count reads, grouped by the id their `via` holds
-/// or by their normalized key (see [`Lookups::rollups`]; empty for another
+/// or by their normalized key (see [`Lookups::rolled_up`]: the rolled-up
+/// field's values, or `true` per row without a field; empty for another
 /// kind, or when the collection or that field is gone).
 fn rollup_index(
     conn: &Connection,
@@ -512,7 +541,7 @@ pub fn aggregate(op: model::RollupOp, kind: Kind, values: &[Value]) -> Option<Va
         Op::Min => numbers().reduce(f64::min).map(model::number_value),
         Op::Max => numbers().reduce(f64::max).map(model::number_value),
         Op::List => {
-            let mut seen: Vec<String> = Vec::new();
+            let mut seen: HashSet<String> = HashSet::new();
             let mut out: Vec<String> = Vec::new();
             for v in values {
                 let t = match v {
@@ -523,11 +552,9 @@ pub fn aggregate(op: model::RollupOp, kind: Kind, values: &[Value]) -> Option<Va
                     }
                     other => other.to_string(),
                 };
-                if t.is_empty() || seen.contains(&model::cache_key(&t)) {
-                    continue;
+                if !t.is_empty() && seen.insert(model::cache_key(&t)) {
+                    out.push(t);
                 }
-                seen.push(model::cache_key(&t));
-                out.push(t);
             }
             (!out.is_empty()).then(|| json!(out.join(", ")))
         }
@@ -608,14 +635,9 @@ fn answer(
                     }
                     None => Some(row.id.clone()),
                 };
-                let index = lookups.rollups(conn, field, i)?;
-                let rows = group.and_then(|g| index.get(&g));
                 return Ok(
-                    match aggregate(op, field.kind, rows.map_or(&[], Vec::as_slice)) {
-                        Some(v) => match model::coerce(field, &v, max_chars) {
-                            Ok(Some(v)) => Answer::Now(v),
-                            _ => Answer::None,
-                        },
+                    match lookups.rolled_up(conn, field, i, op, group, max_chars)? {
+                        Some(v) => Answer::Now(v),
                         None => Answer::None,
                     },
                 );

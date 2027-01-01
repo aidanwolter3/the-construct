@@ -1658,3 +1658,81 @@ async fn a_rollup_by_key_aggregates_the_rows_sharing_a_value() {
         .await;
     }
 }
+
+/// Any number of rows may share a rollup's key, and the rows they read are
+/// any number too: a group is added up once, not once for each row that
+/// reads it, which took minutes of the server's only CPU.
+#[tokio::test]
+async fn many_rows_sharing_a_rollups_key_are_added_up_once() {
+    let pod = pod();
+    const N: usize = 4_000;
+    ok(
+        &pod,
+        "define_collection",
+        json!({"name": "books", "fields": [
+            {"name": "title", "type": "text"},
+            {"name": "shelf", "type": "text", "optional": true},
+            {"name": "pages", "type": "number", "default": 0}]}),
+    )
+    .await;
+    ok(
+        &pod,
+        "define_collection",
+        json!({"name": "shelves", "fields": [{"name": "name", "type": "text"}]}),
+    )
+    .await;
+    for (collection, field) in [("books", "shelf"), ("shelves", "name")] {
+        let edits: Vec<Value> = (0..N)
+            .map(|i| {
+                let mut values = json!({"title": format!("b{i}"), "pages": 1});
+                if collection == "shelves" {
+                    values = json!({});
+                }
+                values[field] = json!("Sea");
+                json!({"op": "create", "values": values})
+            })
+            .collect();
+        let preview = ok(
+            &pod,
+            "edit_rows",
+            json!({"collection": collection, "edits": edits}),
+        )
+        .await;
+        ok(
+            &pod,
+            "edit_rows",
+            json!({"collection": collection, "confirm": preview["confirm"]}),
+        )
+        .await;
+    }
+    let by = |op: &str, field: &str| {
+        json!({"kind": "rollup", "from": "name", "collection": "books", "key": "shelf",
+               "op": op, "field": field})
+    };
+    let started = std::time::Instant::now();
+    ok(
+        &pod,
+        "apply_change",
+        json!({"collection": "shelves", "changes": [
+            {"op": "add_field", "name": "pages", "type": "number", "default": 0,
+             "compute": by("sum", "pages")},
+            {"op": "add_field", "name": "titles", "type": "text", "optional": true,
+             "compute": by("list", "title")}]}),
+    )
+    .await;
+    // And when one of the rows they all read changes.
+    add(
+        &pod,
+        "books",
+        json!({"title": "Tide Atlas", "shelf": "sea", "pages": 120}),
+    )
+    .await;
+    let took = started.elapsed();
+    let shelves = rows(&pod, "shelves").await;
+    assert_eq!(shelves.len(), N);
+    assert!(shelves.iter().all(|s| s["pages"] == N + 120));
+    // A list longer than a text may be is empty.
+    assert!(shelves.iter().all(|s| s["titles"].is_null()));
+    // Seconds even in a debug build; adding each up again took minutes.
+    assert!(took < std::time::Duration::from_secs(30), "took {took:?}");
+}
