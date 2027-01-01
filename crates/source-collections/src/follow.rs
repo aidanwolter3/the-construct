@@ -393,6 +393,13 @@ fn wave_step(
                         return None;
                     }
                 };
+                if mode == Match::Exact {
+                    let keys = ks.iter().map(|k| model::cache_key(k));
+                    return Some((
+                        f,
+                        Rows::Keys(from, keys.filter(|k| !k.is_empty()).collect()),
+                    ));
+                }
                 let ms = ks
                     .iter()
                     .map(|k| lookup::KeyMatcher::new(mode, k))
@@ -414,6 +421,8 @@ fn wave_step(
                 }
                 let hit = match rows {
                     Rows::Ids(ids) => ids.contains(&row.id),
+                    Rows::Keys(from, keys) => lookup::text_of(&value_of(def, from, &row.values))
+                        .is_some_and(|input| keys.contains(&model::cache_key(&input))),
                     Rows::From(from, ms) => lookup::text_of(&value_of(def, from, &row.values))
                         .is_some_and(|input| ms.iter().any(|m| m.matches(&input))),
                 };
@@ -440,6 +449,9 @@ fn wave_step(
 
 /// Which rows of a collection a kind recomputes.
 enum Rows<'a> {
+    /// Those whose `from` is one of the normalized keys (an exact match:
+    /// one look per row, however many keys changed).
+    Keys(&'a String, HashSet<String>),
     /// Those whose `from` matches one of the keys.
     From(&'a String, Vec<lookup::KeyMatcher>),
     /// Those with one of these ids (the rows a rollup's `via` points at).
