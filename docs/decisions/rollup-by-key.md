@@ -27,3 +27,10 @@ server from before this ignores a stored `from` and finds no rows for it, so rol
 changed first. Server only: clients get computed values, not how they were computed.
 
 Not done: rewriting the refs pods added for this; they keep working.
+
+**Update (2027-01-01, security audit): a group is aggregated once.** With a ref, each row had a group of its own. By a
+key any number of rows share one, and each of them added the whole group up again: 2,500 shelves reading the same 2,500
+books took 24 seconds in a debug build, on every change to one of the books, and the time grew with at least the square
+of the rows, from any temporary pod. The answer for a group is now worked out once for all the rows that read it
+(`compute::Lookups`), a list finds its repeats in a set, and the rows an exact key change touches are found by one look
+each, not by comparing them with every changed key.
