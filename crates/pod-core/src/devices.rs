@@ -53,6 +53,13 @@ const WRITE_EVERY_SECS: i64 = 60;
 pub const FORGET_AFTER_SECS: i64 = 60 * 86_400;
 /// Days of history kept.
 const KEEP_DAYS: i64 = 90;
+/// Devices a pod keeps: a new one past this takes the place of the one not
+/// seen for longest. The id is whatever the caller says it is, and the
+/// `devices` feed compares them with one another.
+pub const MAX_DEVICES: i64 = 200;
+/// Builds kept of one device's day; a build past them counts only as the
+/// device's own.
+pub const MAX_DAY_BUILDS: i64 = 20;
 /// Watches: how long one lasts by default, and at most.
 const WATCH_DAYS: i64 = 30;
 const MAX_WATCH_DAYS: i64 = 90;
@@ -295,12 +302,35 @@ fn prune(store: &Store, now: i64) -> rusqlite::Result<()> {
             [now - FORGET_AFTER_SECS],
         )?;
         c.execute("DELETE FROM client_days WHERE day < ?1", [oldest_day])?;
+        forget_past_max(c)?;
         c.execute(
             "DELETE FROM device_watches WHERE expires_at < ?1 OR fired_at < ?1",
             [now - KEEP_DAYS * 86_400],
         )?;
         Ok(())
     })
+}
+
+/// Forget the devices past [`MAX_DEVICES`], the ones not seen for longest,
+/// and their days.
+fn forget_past_max(c: &Connection) -> rusqlite::Result<()> {
+    let mut st = c.prepare_cached(
+        "SELECT id FROM client_devices ORDER BY last_seen DESC, id LIMIT -1 OFFSET ?1",
+    )?;
+    let past: Vec<String> = st
+        .query_map([MAX_DEVICES], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    if past.is_empty() {
+        return Ok(());
+    }
+    let past = serde_json::to_string(&past).unwrap_or_default();
+    for table in ["client_days WHERE device", "client_devices WHERE id"] {
+        c.execute(
+            &format!("DELETE FROM {table} IN (SELECT value FROM json_each(?1))"),
+            [&past],
+        )?;
+    }
+    Ok(())
 }
 
 /// Write one device's ping (and `pings` since the last write) for `day`.
@@ -324,6 +354,7 @@ pub fn write(c: &Connection, p: &Ping, pings: i64, day: &str, now: i64) -> rusql
                  build_since) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?6)",
                 params![p.device, platform, p.name, build, p.features, now],
             )?;
+            forget_past_max(c)?;
         }
         Some((old_build, _)) => {
             c.execute(
@@ -338,10 +369,12 @@ pub fn write(c: &Connection, p: &Ping, pings: i64, day: &str, now: i64) -> rusql
     }
     c.execute(
         "INSERT INTO client_days (day, device, build, pings, first_seen, last_seen)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?5)
+         SELECT ?1, ?2, ?3, ?4, ?5, ?5
+         WHERE (SELECT COUNT(*) FROM client_days
+                WHERE day = ?1 AND device = ?2 AND build <> ?3) < ?6
          ON CONFLICT (day, device, build) DO UPDATE SET pings = pings + ?4,
              first_seen = COALESCE(first_seen, ?5), last_seen = ?5",
-        params![day, p.device, build, pings, now],
+        params![day, p.device, build, pings, now, MAX_DAY_BUILDS],
     )?;
     Ok(())
 }
@@ -1114,6 +1147,85 @@ mod tests {
                 (S.to_owned(), 2, Some(3_000), Some(4_000)),
             ]
         );
+    }
+
+    /// Device ids and builds are whatever a caller sends: a pod keeps a
+    /// number of them, the ones seen last, also when it already has more.
+    #[test]
+    fn made_up_devices_and_builds_are_held_to_a_number() {
+        let store = Store::open_in_memory().unwrap();
+        let day = "2026-11-19";
+        let ping = |device: String, build: String| Ping {
+            device,
+            platform: "web".into(),
+            build,
+            name: "Firefox on macOS".into(),
+            features: String::new(),
+        };
+        let extra = 25;
+        store
+            .with_conn(|c| {
+                for i in 0..MAX_DEVICES + extra {
+                    write(
+                        c,
+                        &ping(format!("device{i:04}"), S.into()),
+                        1,
+                        day,
+                        1_000 + i,
+                    )?;
+                }
+                rusqlite::Result::<()>::Ok(())
+            })
+            .unwrap();
+        let kept = devices(&store, S).unwrap();
+        assert_eq!(kept.len() as i64, MAX_DEVICES);
+        assert_eq!(kept[0].id, format!("device{:04}", MAX_DEVICES + extra - 1));
+        assert!(!kept.iter().any(|d| d.id == "device0024"));
+        assert!(kept.iter().any(|d| d.id == "device0025"));
+        // Their days go with them.
+        assert_eq!(days(&store, day).unwrap().len() as i64, MAX_DEVICES);
+
+        // One device saying another build at each ping.
+        store
+            .with_conn(|c| {
+                for i in 0..MAX_DAY_BUILDS + extra {
+                    write(
+                        c,
+                        &ping("device0100".into(), format!("b{i}")),
+                        1,
+                        day,
+                        5_000 + i,
+                    )?;
+                }
+                // A build it already ran that day still counts.
+                write(c, &ping("device0100".into(), "b0".into()), 1, day, 9_000)
+            })
+            .unwrap();
+        let ran: Vec<DeviceDay> = days(&store, day)
+            .unwrap()
+            .into_iter()
+            .filter(|d| d.device == "device0100")
+            .collect();
+        assert_eq!(ran.len() as i64, MAX_DAY_BUILDS);
+        let b0 = ran.iter().find(|d| d.build == "b0").unwrap();
+        assert_eq!((b0.pings, b0.last_seen), (2, Some(9_000)));
+
+        // A pod that had more before the limit loses them at housekeeping.
+        store
+            .with_conn(|c| {
+                for i in 0..50 {
+                    c.execute(
+                        "INSERT INTO client_devices (id, platform, name, build, features,
+                         first_seen, last_seen, build_since)
+                         VALUES (?1, 'web', '', '', '', 1, 10000, 1)",
+                        [format!("before{i:04}")],
+                    )?;
+                }
+                rusqlite::Result::<()>::Ok(())
+            })
+            .unwrap();
+        prune(&store, 10_000).unwrap();
+        assert_eq!(devices(&store, S).unwrap().len() as i64, MAX_DEVICES);
     }
 
     #[test]

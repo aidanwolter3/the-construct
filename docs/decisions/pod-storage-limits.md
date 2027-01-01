@@ -108,3 +108,12 @@ different texts, made two saves of home hold 300 MB, and each version it looked 
 pod. `construct::adopted::Walk` now keeps each different binding once, at most 16 MiB in all, and lets go of what
 earlier elements left before the next one. A write that needs more is refused. Considered: counting repeated buttons
 towards the limit of 500 instances, which would refuse long screens whose buttons all open the same thing.
+
+**Update (2027-01-01, security audit): a pod keeps a number of devices.** A device's id is whatever a request's
+`x-construct-device` says, and every new one was kept for 60 days. The Server health screen looks for the device that
+replaced each one (decision `replaced-devices-are-one`), which takes time that grows with the cube of how many there are:
+2,000 with one name, made in a minute or two, took 20 seconds of the server's only CPU each time the screen's data was
+asked for, and a temporary pod's storage holds several times as many. A pod now keeps the 200 devices seen last
+(`pod_core::devices::MAX_DEVICES`), with their days, and at most 20 builds of a device's day; a pod that has more loses
+the rest the next time it cleans up. Considered: a faster fold alone, which leaves every other reader of the list with
+thousands of made-up rows; and refusing new devices at the limit, which would hide the owner's next real one.
