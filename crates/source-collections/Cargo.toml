@@ -27,7 +27,9 @@ sha2 = "0.10"
 getrandom = "0.3"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 # `lookup` computes with `match: "regex"`: linear-time matching.
+# The engine itself, as `regex` doesn't tell what a compiled pattern takes.
 regex = "1"
+regex-automata = "0.4"
 
 [dev-dependencies]
 tempfile = "3"

@@ -9,8 +9,9 @@
 //! - `regex`: the key is a regular expression found in the input (lowercase,
 //!   spaces collapsed; case-insensitive). The `regex` crate matches in
 //!   linear time; a pattern is at most [`MAX_PATTERN_CHARS`] and compiles
-//!   within [`REGEX_SIZE_LIMIT`]. An invalid one is skipped (and reported by
-//!   `describe_collection`).
+//!   within [`REGEX_SIZE_LIMIT`], and the patterns of a collection's lookups
+//!   together within [`MAX_REGEX_BYTES`], the oldest first. An invalid one,
+//!   or one past that, is skipped (and reported by `describe_collection`).
 //!
 //! When several rules match, the longest key wins ("coconut milk" over
 //! "milk"), then the oldest rule (by `created_at`; deleted rows never
@@ -18,7 +19,7 @@
 //! the answer is then the matched row's id, as text. With `learn`, a later kind's answer (the
 //! model's) and a hand edit of the field become rules (see [`learn`]).
 
-use regex::{Regex, RegexBuilder};
+use regex_automata::{meta, nfa::thompson::WhichCaptures, util::syntax};
 use rusqlite::Connection;
 use serde_json::{Map, Value, json};
 
@@ -30,6 +31,60 @@ use crate::model::{self, Compute, Definition, Match};
 pub const MAX_PATTERN_CHARS: usize = 200;
 /// What one compiled `regex` key may take (bytes), so no pattern is costly.
 pub const REGEX_SIZE_LIMIT: usize = 64 * 1024;
+/// What the compiled `regex` keys of one collection's lookups may take
+/// together (bytes), shared evenly by its regex lookups
+/// ([`regex_budget`]). Any pod may hold thousands of rules, a few
+/// characters can compile to a hundred kilobytes, and all of a lookup's are
+/// held while a write is computed.
+pub const MAX_REGEX_BYTES: usize = 16 << 20;
+/// Most skipped rules [`report`] lists of a lookup (it counts them all).
+const MAX_REPORTED: usize = 50;
+
+/// One compiled `regex` key.
+#[derive(Debug, Clone)]
+enum Pattern {
+    /// `^text$` as [`learned_key`] writes it: the normalized input itself,
+    /// so nothing to compile.
+    Text(String),
+    Regex(meta::Regex),
+}
+
+impl Pattern {
+    fn is_match(&self, norm: &str) -> bool {
+        match self {
+            Pattern::Text(t) => t == norm,
+            Pattern::Regex(re) => re.is_match(norm),
+        }
+    }
+
+    /// About the memory it takes: what it compiled to, and as much again
+    /// for what matching it keeps.
+    fn bytes(&self) -> usize {
+        match self {
+            Pattern::Text(t) => t.len(),
+            Pattern::Regex(re) => 2 * re.memory_usage(),
+        }
+    }
+}
+
+/// What the compiled `regex` keys of one lookup of `def` may take
+/// ([`MAX_REGEX_BYTES`]).
+pub fn regex_budget(def: &Definition) -> usize {
+    let lookups = def
+        .live_fields()
+        .flat_map(|f| &f.compute)
+        .filter(|c| {
+            matches!(
+                c,
+                Compute::Lookup {
+                    mode: Match::Regex,
+                    ..
+                }
+            )
+        })
+        .count();
+    MAX_REGEX_BYTES / lookups.max(1)
+}
 
 /// One rule: a row of the lookup's collection.
 #[derive(Debug, Clone)]
@@ -39,11 +94,12 @@ struct Rule {
     /// The key as normalized text ([`model::cache_key`]).
     norm: String,
     words: Vec<String>,
-    regex: Option<Regex>,
+    regex: Option<Pattern>,
     value: Value,
 }
 
-/// A rule whose key can't be used (a `regex` that doesn't compile).
+/// A rule whose key can't be used (a `regex` that doesn't compile, or is
+/// past what a lookup's may take).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Invalid {
     pub row_id: String,
@@ -99,24 +155,75 @@ pub fn count_key(kind: crate::model::Kind, v: &Value) -> Option<String> {
 }
 
 /// A regex key compiled with the limits.
-fn compile(key: &str) -> Result<Regex, String> {
+fn compile(key: &str) -> Result<Pattern, String> {
     if key.chars().count() > MAX_PATTERN_CHARS {
         return Err(format!(
             "a pattern is at most {MAX_PATTERN_CHARS} characters"
         ));
     }
-    RegexBuilder::new(key)
-        .case_insensitive(true)
-        .size_limit(REGEX_SIZE_LIMIT)
-        .dfa_size_limit(REGEX_SIZE_LIMIT)
-        .build()
-        .map_err(|e| e.to_string())
+    if let Some(text) = learned_text(key) {
+        return Ok(Pattern::Text(text));
+    }
+    // Only whether it matches is asked: without groups, and without the
+    // engine for them, whose own limit is a megabyte.
+    meta::Builder::new()
+        .configure(
+            meta::Config::new()
+                .nfa_size_limit(Some(REGEX_SIZE_LIMIT))
+                .hybrid_cache_capacity(REGEX_SIZE_LIMIT)
+                .onepass(false)
+                .which_captures(WhichCaptures::Implicit),
+        )
+        .syntax(syntax::Config::new().case_insensitive(true))
+        .build(key)
+        .map(Pattern::Regex)
+        .map_err(|e| match (e.syntax_error(), e.size_limit()) {
+            (Some(s), _) => s.to_string(),
+            (None, Some(n)) => format!("compiled, it is larger than {n} bytes"),
+            (None, None) => e.to_string(),
+        })
+}
+
+/// [`compile`], taking what it costs from `left`; once that is spent nothing
+/// more is compiled. A pattern that fails costs what it may have compiled.
+fn compile_within(key: &str, left: &mut usize) -> Result<Pattern, String> {
+    let full = || {
+        "this lookup's patterns take too much memory together: use fewer or simpler ones, or match contains".to_owned()
+    };
+    if let Some(text) = learned_text(key) {
+        return Ok(Pattern::Text(text));
+    }
+    if *left == 0 {
+        return Err(full());
+    }
+    let compiled = compile(key);
+    let cost = compiled.as_ref().map_or(REGEX_SIZE_LIMIT, Pattern::bytes);
+    let fits = cost <= *left;
+    *left = if fits { *left - cost } else { 0 };
+    match compiled {
+        Ok(_) if !fits => Err(full()),
+        c => c,
+    }
+}
+
+/// The input a [`learned_key`] of a `regex` lookup matches, when `key` is
+/// one.
+fn learned_text(key: &str) -> Option<String> {
+    let inner = key.strip_prefix('^')?.strip_suffix('$')?;
+    let mut text = String::new();
+    let mut chars = inner.chars();
+    while let Some(c) = chars.next() {
+        text.push(if c == '\\' { chars.next()? } else { c });
+    }
+    (!text.is_empty() && learned_key(Match::Regex, &text) == key).then_some(text)
 }
 
 impl Rules {
     /// The rules of lookup `compute` (empty for another kind, or when its
-    /// collection or fields are gone).
-    pub fn load(conn: &Connection, compute: &Compute) -> rusqlite::Result<Rules> {
+    /// collection or fields are gone). Its `regex` keys take at most
+    /// `budget` bytes ([`regex_budget`] of the definition it is in); the
+    /// rest, the newest rules, are [`Rules::invalid`].
+    pub fn load(conn: &Connection, compute: &Compute, budget: usize) -> rusqlite::Result<Rules> {
         let Compute::Lookup {
             collection,
             key,
@@ -152,6 +259,7 @@ impl Rules {
                 None => return Ok(out),
             }
         };
+        let mut left = budget;
         for r in db::all_rows(conn, collection, false)? {
             let k = match kf {
                 Some(kf) => r.values.get(&kf.id).and_then(text_of),
@@ -172,7 +280,7 @@ impl Rules {
                 continue;
             }
             let regex = if *mode == Match::Regex {
-                match compile(&k) {
+                match compile_within(&k, &mut left) {
                     Ok(re) => Some(re),
                     Err(error) => {
                         out.invalid.push(Invalid {
@@ -242,6 +350,26 @@ impl Rules {
     }
 }
 
+/// The keys of changed rules, ready to match inputs; `None` when as `regex`
+/// keys they take more than `budget` bytes ([`regex_budget`]).
+pub fn matchers(mode: Match, keys: &[String], budget: usize) -> Option<Vec<KeyMatcher>> {
+    let mut left = budget;
+    let mut out = Vec::with_capacity(keys.len());
+    for k in keys {
+        let regex = if mode == Match::Regex {
+            let p = compile_within(k, &mut left);
+            if left == 0 {
+                return None;
+            }
+            p.ok()
+        } else {
+            None
+        };
+        out.push(KeyMatcher::with(mode, k, regex));
+    }
+    Some(out)
+}
+
 /// One rule key ready to match inputs under a mode, as [`Rules::find`]
 /// matches (an invalid `regex` key matches nothing).
 #[derive(Debug, Clone)]
@@ -249,16 +377,21 @@ pub struct KeyMatcher {
     mode: Match,
     norm: String,
     words: Vec<String>,
-    regex: Option<Regex>,
+    regex: Option<Pattern>,
 }
 
 impl KeyMatcher {
     pub fn new(mode: Match, key: &str) -> Self {
+        let regex = (mode == Match::Regex).then(|| compile(key).ok()).flatten();
+        Self::with(mode, key, regex)
+    }
+
+    fn with(mode: Match, key: &str, regex: Option<Pattern>) -> Self {
         Self {
             mode,
             norm: model::cache_key(key),
             words: words(key),
-            regex: (mode == Match::Regex).then(|| compile(key).ok()).flatten(),
+            regex,
         }
     }
 
@@ -310,7 +443,8 @@ pub struct Learned<'a> {
 /// is added to its collection, unless its rules already answer that. A rule
 /// with that key already there is changed only when `overwrite` (a hand
 /// edit; a model never replaces a rule). Within the caps, else nothing is
-/// learned. Answers whether a rule was added or changed. `writers`: who the
+/// learned. Answers whether a rule was added or changed. `budget`:
+/// [`regex_budget`] of the field's definition. `writers`: who the
 /// key and the value count as in the rule (a person: `None`), recorded as
 /// for any write ([`db::note_writes`]), so what Claude or a page wrote
 /// doesn't become the owner's by being learned.
@@ -321,6 +455,7 @@ pub fn learn(
     input: &str,
     value: &Value,
     writers: Learned<'_>,
+    budget: usize,
     overwrite: bool,
     now: i64,
     caps: Caps,
@@ -369,7 +504,7 @@ pub fn learn(
         db::note_writes(conn, collection, Some(&before), &r, writers.value, now)?;
         return Ok(true);
     }
-    if Rules::load(conn, compute)?.find(input) == Some(&v) {
+    if Rules::load(conn, compute, budget)?.find(input) == Some(&v) {
         return Ok(false);
     }
     let mut values = Map::new();
@@ -399,22 +534,26 @@ pub fn learn(
 }
 
 /// For `describe_collection`: each lookup of `def` with its collection, its
-/// number of usable rules and the rules it skips (`{id, key, error}`).
+/// number of usable rules, how many it skips and the first of those (`{id,
+/// key, error}`).
 pub fn report(conn: &Connection, def: &Definition) -> rusqlite::Result<Vec<Value>> {
     let mut out = Vec::new();
+    let budget = regex_budget(def);
     for f in def.live_fields() {
         for c in &f.compute {
             let Compute::Lookup { collection, .. } = c else {
                 continue;
             };
-            let rules = Rules::load(conn, c)?;
+            let rules = Rules::load(conn, c, budget)?;
             let invalid: Vec<Value> = rules
                 .invalid
                 .iter()
+                .take(MAX_REPORTED)
                 .map(|i| json!({ "id": i.row_id, "key": i.key, "error": i.error }))
                 .collect();
             out.push(json!({ "field": f.name, "collection": collection,
-                "rules": rules.len(), "invalid_rules": invalid }));
+                "rules": rules.len(),
+                "invalid": rules.invalid.len(), "invalid_rules": invalid }));
         }
     }
     Ok(out)
@@ -498,7 +637,7 @@ fn resolve(
     let Some(input) = input else {
         return Ok(None);
     };
-    let rules = Rules::load(conn, c)?;
+    let rules = Rules::load(conn, c, regex_budget(def))?;
     let Some(matched) = rules.find_row(&input) else {
         return Ok(None);
     };
@@ -610,5 +749,43 @@ mod tests {
         assert_eq!(learned_key(Match::Regex, "Milk (2%)"), "^milk \\(2%\\)$");
         let re = compile(&learned_key(Match::Regex, "Milk (2%)")).unwrap();
         assert!(re.is_match("milk (2%)") && !re.is_match("oat milk (2%)"));
+        // Nothing is compiled for one; any other pattern is a regex.
+        assert!(matches!(re, Pattern::Text(_)));
+        for key in [
+            "^milk.$", "^a|b$", "^milk", "^Milk$", "^\\d$", "^$", "^milk\\$",
+        ] {
+            assert_eq!(learned_text(key), None, "{key}");
+        }
+    }
+
+    /// A few characters can compile to a hundred kilobytes, and a pod may
+    /// hold thousands of rules: together they are held to a size.
+    #[test]
+    fn regex_keys_together_are_held_to_a_size() {
+        let held = |keys: &[String]| {
+            let mut left = MAX_REGEX_BYTES;
+            let kept: Vec<Pattern> = keys
+                .iter()
+                .filter_map(|k| compile_within(k, &mut left).ok())
+                .collect();
+            (kept.iter().map(Pattern::bytes).sum::<usize>(), kept.len())
+        };
+        let keys: Vec<String> = (0..5_000).map(|i| format!("(\\w){i}")).collect();
+        let (bytes, n) = held(&keys);
+        assert!(
+            bytes <= MAX_REGEX_BYTES && n > 50 && n < 500,
+            "{n}, {bytes}"
+        );
+        assert!(matchers(Match::Regex, &keys, MAX_REGEX_BYTES).is_none());
+        assert!(matchers(Match::Contains, &keys, 0).is_some());
+        // Learned rules are no patterns to compile: any number fits.
+        let learned: Vec<String> = (0..5_000)
+            .map(|i| learned_key(Match::Regex, &format!("item {i} (2%)")))
+            .collect();
+        assert_eq!(held(&learned).1, 5_000);
+        // A pattern that fails costs too: compiling is what takes time.
+        let mut left = MAX_REGEX_BYTES;
+        compile_within("\\w{100}", &mut left).unwrap_err();
+        assert_eq!(left, MAX_REGEX_BYTES - REGEX_SIZE_LIMIT);
     }
 }

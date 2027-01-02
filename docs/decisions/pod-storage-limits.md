@@ -117,3 +117,11 @@ asked for, and a temporary pod's storage holds several times as many. A pod now 
 (`pod_core::devices::MAX_DEVICES`), with their days, and at most 20 builds of a device's day; a pod that has more loses
 the rest the next time it cleans up. Considered: a faster fold alone, which leaves every other reader of the list with
 thousands of made-up rows; and refusing new devices at the limit, which would hide the owner's next real one.
+
+**Update (2027-01-02, security audit): a lookup's patterns are held to a size together.** Each `regex` rule of a lookup
+(decision [collection-lookups](collection-lookups.md)) had its limits, but all of a lookup's rules are compiled and held
+while a write is computed, and their number was only the pod's row cap. `(\w)1` takes about 420 KB once used, so
+5,000 rows a temporary pod adds in one `edit_rows` came to 2 GB, more than the server has. The patterns of one
+collection's lookups now take at most 16 MiB together (`lookup::MAX_REGEX_BYTES`), shared evenly by its regex lookups and
+measured as compiled; the newest rules past it are skipped and reported. Considered: a number of rules, which would be
+either too few for plain words or too many for patterns like that one.

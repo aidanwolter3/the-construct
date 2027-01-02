@@ -89,3 +89,9 @@ Not done yet:
 - recomputing dependent fields automatically when rules change (a flag per lookup, if wanted);
 - a lookup over several source fields, or one whose key is not text;
 - a learned rule that generalizes (e.g. "cucumbers" teaching "cucumber"): rules are the place a person adds those.
+
+Since then (2027-01-02, security audit): the `regex` patterns of a collection's lookups are also held to 16 MiB together
+once compiled (a few hundred plain ones), the oldest rules first. Those past it are skipped and listed under `invalid_rules`
+like one that doesn't compile (the first 50; `invalid` counts them all). A learned rule (`^oat milk$`) is compared as
+text and takes none of it. When one write changes more patterns than that, every row with an input is computed
+again, not only the rows the patterns match. See [pod-storage-limits](pod-storage-limits.md).

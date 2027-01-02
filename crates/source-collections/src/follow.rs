@@ -400,11 +400,11 @@ fn wave_step(
                         Rows::Keys(from, keys.filter(|k| !k.is_empty()).collect()),
                     ));
                 }
-                let ms = ks
-                    .iter()
-                    .map(|k| lookup::KeyMatcher::new(mode, k))
-                    .collect();
-                Some((f, Rows::From(from, ms)))
+                let rows = match lookup::matchers(mode, ks, lookup::regex_budget(def)) {
+                    Some(ms) => Rows::From(from, ms),
+                    None => Rows::Any(from),
+                };
+                Some((f, rows))
             })
             .collect();
         let back = restored.get(name);
@@ -425,6 +425,7 @@ fn wave_step(
                         .is_some_and(|input| keys.contains(&model::cache_key(&input))),
                     Rows::From(from, ms) => lookup::text_of(&value_of(def, from, &row.values))
                         .is_some_and(|input| ms.iter().any(|m| m.matches(&input))),
+                    Rows::Any(from) => lookup::text_of(&value_of(def, from, &row.values)).is_some(),
                 };
                 if hit {
                     fields.push(field_id.as_str());
@@ -454,6 +455,9 @@ enum Rows<'a> {
     Keys(&'a String, HashSet<String>),
     /// Those whose `from` matches one of the keys.
     From(&'a String, Vec<lookup::KeyMatcher>),
+    /// Those whose `from` isn't empty: more `regex` keys changed at once
+    /// than are held compiled ([`lookup::MAX_REGEX_BYTES`]).
+    Any(&'a String),
     /// Those with one of these ids (the rows a rollup's `via` points at).
     Ids(HashSet<String>),
 }
