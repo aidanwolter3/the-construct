@@ -246,3 +246,13 @@ transaction, which forgets the rows it changed, and only then was the call's wri
 `run_action` (decision [mcp-grants](mcp-grants.md)) didn't hold for the rows an action wrote or deleted. An action now
 asks both checks (`refused_writes`) before it settles; a journey walk's dry run, which writes nothing, isn't asked, as
 before.
+
+Since then too (2027-01-02, security audit): the check knew an endpoint named only at the tap by a `$` in its first
+segment after `/v1/`, so `/$item.p` (or `/${…}`), whose first segment is empty, passed, and a device command was compared
+as written, so `$item.c` passed too. A layout with either is refused when it is saved, but a component's update
+re-seals the layouts that use it without that check, so an `edit` connection could put such a button on a screen
+and a row holding `v1/agents/schedules/create` (or `leave_pod`) made the owner's tap run it. Below `outward`, an
+endpoint that isn't `/v1/` and a first segment written out, and a command that isn't a plain word, now count as
+outward. Adoption refuses a command named only at the tap (decision
+[adoption-capabilities](adoption-capabilities.md)), as it refuses such an endpoint. Considered: checking the re-sealed
+layouts as saved ones are, which would refuse a component's fix because of an older fault in some layout.
