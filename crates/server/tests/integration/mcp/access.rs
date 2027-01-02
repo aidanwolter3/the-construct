@@ -1290,3 +1290,67 @@ async fn below_outward_an_action_cant_write_a_new_site() {
         .await;
     assert!(rows.to_string().contains("a bowl"), "{rows}");
 }
+
+/// A component's update re-seals the layouts that use it, and what they then
+/// draw may name an endpoint or a device command only when tapped: by a row's
+/// value it can be any action, so below outward it is refused like one.
+#[tokio::test]
+async fn below_outward_a_component_cant_bring_an_action_named_at_the_tap() {
+    let env = env().await;
+    let pod_code = env.pod("mine").await;
+    let key = env.connect_with(&pod_code, "edit").await;
+    let button = |intent: Value| {
+        json!({ "doc": "A button", "params": [], "examples": [{ "args": {} }],
+                "template": { "type": "core://Button", "label": "Keep", "on_click": intent } })
+    };
+    let post = |endpoint: &str| {
+        json!({ "intent": "action.mutation.create", "query_key": "collection:dishes",
+                "entity_uri": "collections://dishes/$nonce", "entity": { "title": "x" },
+                "endpoint": endpoint, "payload": { "title": "x" } })
+    };
+    let harmless = button(post("/v1/collections/dishes/create"));
+    let (err, out) = env
+        .tool(
+            &key,
+            "define_component",
+            json!({ "name": "@me/keep", "component": harmless }),
+        )
+        .await;
+    assert!(!err, "{out}");
+    let (err, out) = env
+        .tool(
+            &key,
+            "create_layout",
+            json!({ "title": "Notes", "feeds": [["collections", "dishes"]], "layout":
+                { "type": "core://Page", "title": "Notes", "root": { "type": "core://Column", "children": [
+                    { "type": "core://List", "query_key": "collection:dishes",
+                      "item_template": { "type": "core://Use", "ref": "@me/keep" } }] } } }),
+        )
+        .await;
+    assert!(!err, "{out}");
+    for intent in [
+        post("/$item.title"),
+        post("/${collections://dishes/test-garden-salad#title}"),
+        post("entity.title"),
+        json!({ "intent": "action.device", "command": "$item.title" }),
+    ] {
+        let (err, out) = env
+            .tool(
+                &key,
+                "update_component",
+                json!({ "name": "@me/keep", "component": button(intent.clone()) }),
+            )
+            .await;
+        assert!(err && too_low(&out, "outward"), "{intent}: {out}");
+    }
+    // A later segment bound to a row's value is an ordinary action.
+    let (err, out) = env
+        .tool(
+            &key,
+            "update_component",
+            json!({ "name": "@me/keep",
+                    "component": button(post("/v1/collections/$item.category/create")) }),
+        )
+        .await;
+    assert!(!err, "{out}");
+}

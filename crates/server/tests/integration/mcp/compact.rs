@@ -48,7 +48,17 @@ async fn answers_are_compact_unless_asked_to_be_pretty() {
         // The same data, without the indentation.
         let a: Value = serde_json::from_str(&compact).unwrap();
         let b: Value = serde_json::from_str(&pretty).unwrap();
-        assert_eq!(a, b, "{name}");
+        // An export says when it was made, and the two calls may fall in
+        // different seconds.
+        let but_when = |v: &Value| {
+            let mut v = v.clone();
+            if name == "export_collection" {
+                let at = v.as_object_mut().unwrap().remove("exported_at");
+                assert!(at.is_some_and(|t| t.is_string()), "{name}");
+            }
+            v
+        };
+        assert_eq!(but_when(&a), but_when(&b), "{name}");
         assert_eq!(compact, serde_json::to_string(&a).unwrap(), "{name}");
         assert!(!compact.contains("\n  "), "{name}: {compact}");
         assert_eq!(pretty, serde_json::to_string_pretty(&b).unwrap(), "{name}");

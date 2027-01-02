@@ -67,3 +67,6 @@ Limits:
   not as an ordinary source action. The same reach finder now also guards writes below outward access (decision
   `mcp-access-levels`): such a write can't add an agents, jacks or auth action, or a dangerous device command, that
   the element didn't already reach.
+- Since then (2027-01-02, security audit): a device command was compared as written, so one bound to an input
+  (`$route.c`, with `c` = `leave_pod`) was adopted without asking. A command named only when tapped is now refused
+  (`reaches_unbound`), as an endpoint no source owns is.
