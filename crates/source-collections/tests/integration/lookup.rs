@@ -550,3 +550,51 @@ async fn lookups_are_checked_against_the_collection_they_read() {
     .await;
     assert!(err && v["error"] == "invalid_change", "{v}");
 }
+
+/// Any number of `regex` rules: the ones past what a lookup's patterns may
+/// take are skipped and counted, and the older ones answer as before.
+#[tokio::test]
+async fn regex_rules_past_their_memory_are_skipped_and_counted() {
+    let pod = pod(Arc::new(Fake::default()));
+    define_rules(&pod, &[("milk", "Dairy")]).await;
+    define_groceries(&pod, section_compute("regex")).await;
+    add(&pod, "groceries", json!({"name": "Oat milk"})).await;
+    let edits: Vec<Value> = (0..1_000)
+        .map(|i| {
+            json!({"op": "create",
+                "values": {"pattern": format!("(\\w)zz{i}"), "section": "Other"}})
+        })
+        .collect();
+    let p = ok(
+        &pod,
+        "edit_rows",
+        json!({"collection": "section_rules", "edits": edits}),
+    )
+    .await;
+    ok(
+        &pod,
+        "edit_rows",
+        json!({"collection": "section_rules", "confirm": p["confirm"]}),
+    )
+    .await;
+    assert_eq!(section(&pod, "Oat milk").await, "Dairy");
+    add(&pod, "groceries", json!({"name": "Buttermilk"})).await;
+    assert_eq!(section(&pod, "Buttermilk").await, "Dairy");
+
+    let d = ok(
+        &pod,
+        "describe_collection",
+        json!({"collection": "groceries"}),
+    )
+    .await;
+    let l = &d["lookups"][0];
+    let (rules, skipped) = (l["rules"].as_u64().unwrap(), l["invalid"].as_u64().unwrap());
+    assert_eq!(rules + skipped, 1_001, "{l}");
+    assert!(rules > 50 && skipped > 500, "{rules} usable, {skipped} not");
+    let listed = l["invalid_rules"].as_array().unwrap();
+    assert_eq!(listed.len(), 50);
+    assert!(
+        listed[0]["error"].as_str().unwrap().contains("memory"),
+        "{l}"
+    );
+}

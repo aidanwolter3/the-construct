@@ -445,10 +445,16 @@ impl Lookups {
             .clone())
     }
 
-    fn rules(&mut self, conn: &Connection, field: &Field, i: usize) -> rusqlite::Result<&Rules> {
+    fn rules(
+        &mut self,
+        conn: &Connection,
+        def: &Definition,
+        field: &Field,
+        i: usize,
+    ) -> rusqlite::Result<&Rules> {
         let k = (field.id.clone(), i);
         if !self.rules.contains_key(&k) {
-            let r = Rules::load(conn, &field.compute[i])?;
+            let r = Rules::load(conn, &field.compute[i], lookup::regex_budget(def))?;
             self.rules.insert(k.clone(), r);
         }
         Ok(&self.rules[&k])
@@ -608,7 +614,7 @@ fn answer(
                 let Some(input) = lookup::text_of(&value_of(def, from, &values)) else {
                     continue;
                 };
-                let found = lookups.rules(conn, field, i)?.find(&input).cloned();
+                let found = lookups.rules(conn, def, field, i)?.find(&input).cloned();
                 if let Some(v) =
                     found.and_then(|v| model::coerce(field, &v, max_chars).ok().flatten())
                 {
@@ -806,7 +812,17 @@ fn teach(
                 key: key.as_deref(),
                 value: writer,
             };
-            lookup::learn(conn, c, &input, v, learned, true, now, caps)?;
+            lookup::learn(
+                conn,
+                c,
+                &input,
+                v,
+                learned,
+                lookup::regex_budget(def),
+                true,
+                now,
+                caps,
+            )?;
         }
         return Ok(());
     }
@@ -942,7 +958,17 @@ fn learn_cache(
                     db::WRITER_MODEL
                 }),
             };
-            lookup::learn(tx, c, &key, &v, learned, edit, now, caps)?;
+            lookup::learn(
+                tx,
+                c,
+                &key,
+                &v,
+                learned,
+                lookup::regex_budget(def),
+                edit,
+                now,
+                caps,
+            )?;
         }
     }
     Ok(())
@@ -1181,10 +1207,20 @@ fn store_answer(
                 key: key.as_deref(),
                 value: Some(db::WRITER_MODEL),
             };
-            if lookup::learn(tx, c, input, &value, learned, false, now, caps)? {
+            if lookup::learn(
+                tx,
+                c,
+                input,
+                &value,
+                learned,
+                lookup::regex_budget(&def),
+                false,
+                now,
+                caps,
+            )? {
                 n += 1;
             }
-            Rules::load(tx, c)?
+            Rules::load(tx, c, lookup::regex_budget(&def))?
                 .find(input)
                 .and_then(|v| model::coerce(field, v, max_chars).ok().flatten())
                 .unwrap_or(value)

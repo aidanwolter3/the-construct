@@ -4888,6 +4888,7 @@ dependencies = [
  "pod-core",
  "protocol",
  "regex",
+ "regex-automata",
  "reqwest",
  "rusqlite",
  "serde",
