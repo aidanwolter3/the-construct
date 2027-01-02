@@ -172,23 +172,43 @@ fn dangerous_endpoint(path: &str) -> Option<&'static str> {
     None
 }
 
+/// Whether pod path `v` names what it calls only when tapped: it isn't
+/// `/v1/` and a first segment written out, so a binding may hold either
+/// (`/v1/$item.p`, `/$item.p`, `${…}`, a bare `entity.p`).
+fn endpoint_named_late(v: &str) -> bool {
+    v.trim()
+        .strip_prefix("/v1/")
+        .and_then(|r| r.split(['/', '?']).next())
+        .is_none_or(|first| first.is_empty() || first.contains('$'))
+}
+
+/// Whether device command `c` is named only when tapped: commands are plain
+/// words, and a binding (`$item.c`, `${…}`, a bare `entity.c`) is not.
+fn command_named_late(c: &str) -> bool {
+    !c.trim()
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
 /// The outward thing `r` reaches, if it is one (decision
-/// `mcp-access-levels`): an agents, jacks or auth endpoint (or one whose
-/// first segment is named only when tapped), an action a source says acts
-/// outside the pod as the owner (`source_outward`, `Source::outward_action`),
-/// a dangerous device command or a sign-in intent. Deletes and undo are
-/// edit-level, so not among them.
+/// `mcp-access-levels`): an agents, jacks or auth endpoint, an action a
+/// source says acts outside the pod as the owner (`source_outward`,
+/// `Source::outward_action`), a dangerous device command, a sign-in intent,
+/// or an endpoint or command named only when tapped, which may be any of
+/// them. Deletes and undo are edit-level, so not among them.
 fn outward(r: &Reach, source_outward: &dyn Fn(&str) -> bool) -> Option<String> {
     let v = r.value.trim();
     match r.kind {
         "endpoint" => {
-            let first = v.strip_prefix("/v1/").unwrap_or(v);
-            let named_late = first.split(['/', '?']).next().unwrap_or("").contains('$');
             let class = dangerous_endpoint(v);
-            (named_late || matches!(class, Some("agents" | "jacks" | "auth")) || source_outward(v))
-                .then(|| v.to_owned())
+            (endpoint_named_late(v)
+                || matches!(class, Some("agents" | "jacks" | "auth"))
+                || source_outward(v))
+            .then(|| v.to_owned())
         }
-        "device" => DANGEROUS_DEVICE.contains(&v).then(|| format!("device:{v}")),
+        "device" => {
+            (command_named_late(v) || DANGEROUS_DEVICE.contains(&v)).then(|| format!("device:{v}"))
+        }
         "auth" => Some(v.to_owned()),
         _ => None,
     }
@@ -578,7 +598,11 @@ fn classify(pod: &Pod, scope: &[(String, String)], found: Vec<Reach>, out: &mut 
     for r in found {
         match r.kind {
             "device" => {
-                if DANGEROUS_DEVICE.contains(&r.value.as_str()) {
+                // Nothing says what the adopter would accept.
+                if command_named_late(&r.value) {
+                    out.refused
+                        .push(("the device command is named only when tapped".into(), r));
+                } else if DANGEROUS_DEVICE.contains(&r.value.as_str()) {
                     out.needs
                         .push(("device".into(), format!("device:{}", r.value), r));
                 }
@@ -825,7 +849,17 @@ mod tests {
             ("endpoint", "/v1/connected-apps/access"),
             ("endpoint", "/v1/connected-apps/revoke"),
             ("endpoint", "/v1/$item.kind/start"),
+            ("endpoint", "/$item.p"),
+            ("endpoint", "/${notes://a/b#p}"),
+            ("endpoint", "$item.p"),
+            ("endpoint", "entity.p"),
+            ("endpoint", "/$item.v/agents/tasks/start"),
+            ("endpoint", "/v1/"),
             ("device", "leave_pod"),
+            ("device", "$item.c"),
+            ("device", "${notes://a/b#c}"),
+            ("device", "entity.c"),
+            ("device", "leave_$item.c"),
             ("auth", "action.auth.sign_in"),
         ] {
             assert!(outward(&r(kind, v), &|_| false).is_some(), "{kind} {v}");
@@ -834,6 +868,7 @@ mod tests {
             ("endpoint", "/v1/notes/chores/create"),
             ("endpoint", "/v1/notes/chores/delete"),
             ("endpoint", "/v1/edit-groups/revert"),
+            ("endpoint", "/v1/notes/$item.list/create"),
             ("device", "open_url"),
             ("reads", "/v1/agents/sessions"),
         ] {
